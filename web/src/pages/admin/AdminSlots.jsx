@@ -187,8 +187,62 @@ function RosterRow({ r, run, onMessage }) {
         <input type="checkbox" aria-label={`Keep ${r.name} on their court`} disabled={!confirmed}
           checked={pinned} onChange={(e) => togglePin(e.target.checked)} />
       </td>
+      <td title={new Date(r.bookedAt).toLocaleString('en-GB', { timeZone: 'Europe/London' })}>{when(r.bookedAt)}</td>
       <td><button type="button" onClick={() => run({ kind: 'remove', playerId: r.playerId })}>Remove</button></td>
     </tr>
+  );
+}
+
+// ---------- sorting the roster ----------
+
+const STATUS_ORDER = { CONFIRMED: 0, WAITLISTED: 1 };
+
+const SORT_KEYS = {
+  name: (r) => r.name.toLocaleLowerCase(),
+  rank: (r) => r.rank,
+  status: (r) => STATUS_ORDER[r.status] ?? 9,
+  court: (r) => r.court,
+  booked: (r) => r.bookedAt,
+};
+
+/**
+ * The roster in the chosen order. The chosen column decides first; a missing
+ * value — no rank yet, or no court because the player is waiting — always
+ * sorts last, whichever way round. Ties fall back to rank, then name, so
+ * "by court" reads court by court, strongest first.
+ */
+export function sortRoster(rows, { by, dir }) {
+  const key = SORT_KEYS[by] ?? SORT_KEYS.court;
+  const sign = dir === 'desc' ? -1 : 1;
+  const rankThenName = (a, b) => {
+    if (a.rank !== b.rank) {
+      if (a.rank == null) return 1;
+      if (b.rank == null) return -1;
+      return a.rank - b.rank;
+    }
+    return a.name.localeCompare(b.name) || a.bookedAt.localeCompare(b.bookedAt);
+  };
+  return [...rows].sort((a, b) => {
+    const ka = key(a);
+    const kb = key(b);
+    if (ka !== kb) {
+      if (ka == null) return 1;
+      if (kb == null) return -1;
+      return (ka < kb ? -1 : 1) * sign;
+    }
+    return rankThenName(a, b);
+  });
+}
+
+function SortHeader({ id, label, sort, onSort }) {
+  const active = sort.by === id;
+  return (
+    <th aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : undefined}>
+      <button type="button" className="th-sort" onClick={() => onSort(id)} title={`Sort by ${label.toLowerCase()}`}>
+        {label}
+        <span className="th-sort-arrow" aria-hidden="true">{active ? (sort.dir === 'asc' ? '▲' : '▼') : ''}</span>
+      </button>
+    </th>
   );
 }
 
@@ -196,6 +250,10 @@ function Roster({ slotId, slot, roster, players, reload }) {
   const navigate = useNavigate();
   const [message, setMessage] = useState(null);
   const [pick, setPick] = useState('');
+  // Court, then rank, by default: the arrangement as it will be played.
+  // Clicking the column already sorted by turns it round.
+  const [sort, setSort] = useState({ by: 'court', dir: 'asc' });
+  const changeSort = (by) => setSort((s) => ({ by, dir: s.by === by && s.dir === 'asc' ? 'desc' : 'asc' }));
 
   // True once the action has landed, false if it was refused.
   const run = async (body, done) => {
@@ -275,9 +333,19 @@ function Roster({ slotId, slot, roster, players, reload }) {
       <Message value={message} />
       <div className="table-scroll">
         <table>
-          <thead><tr><th>Name</th><th>Rank</th><th>Status</th><th>Court</th><th>Pinned</th><th /></tr></thead>
+          <thead>
+            <tr>
+              <SortHeader id="name" label="Name" sort={sort} onSort={changeSort} />
+              <SortHeader id="rank" label="Rank" sort={sort} onSort={changeSort} />
+              <SortHeader id="status" label="Status" sort={sort} onSort={changeSort} />
+              <SortHeader id="court" label="Court" sort={sort} onSort={changeSort} />
+              <th>Pinned</th>
+              <SortHeader id="booked" label="Booked" sort={sort} onSort={changeSort} />
+              <th />
+            </tr>
+          </thead>
           <tbody>
-            {roster.map((r) => (
+            {sortRoster(roster, sort).map((r) => (
               <RosterRow key={`${r.playerId}|${r.status}|${r.court}|${r.pinned}`} r={r} run={run} onMessage={setMessage} />
             ))}
           </tbody>

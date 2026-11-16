@@ -126,6 +126,12 @@ export interface ReconcileOptions {
   forceAllocate?: boolean;
   /** The admin's "play anyway" decision on an UNDER_STRENGTH slot. */
   ignoreMinimum?: boolean;
+  /**
+   * The cutoff job settling the slot (tickService.runTick). This, and the
+   * "play anyway" decision, are the only times courts are released — never a
+   * booking, a withdrawal or an admin's roster change, even after the cutoff.
+   */
+  finalise?: boolean;
 }
 
 export interface ReconcileResult {
@@ -150,10 +156,13 @@ function toAllocPlayers(entries: BookingEntry[], rankOf: RankOf): AllocPlayer[] 
  * from the waiting list by best rank fit, then re-run court allocation if the slot
  * is full, already allocated, or past its cutoff.
  *
- * Courts are only ever released at the cutoff (or on the admin's "play anyway"
- * decision), and a release there is permanent — courtCount shrinks — so that a
- * later admin addition cannot re-open a court the club has already cancelled with
- * the venue. That can leave confirmed > capacity, which is legal: capacity governs
+ * Courts are only ever released when the cutoff job settles the slot (or on the
+ * admin's "play anyway" decision), and a release there is permanent — courtCount
+ * shrinks — so that a later admin addition cannot re-open a court the club has
+ * already cancelled with the venue. A roster change made after the cutoff is not
+ * itself that moment: treating it as one released courts on every admin addition
+ * to a slot inside its last 24 hours, shrinking a four-court slot to one as soon
+ * as its fourth player arrived. That can leave confirmed > capacity, which is legal: capacity governs
  * new bookings only and confirmed players are never evicted. Before the cutoff a
  * re-allocation seats people on fewer courts when the roster has thinned, but
  * leaves courtCount alone: the seats must stay open for the players who would
@@ -262,21 +271,27 @@ export function reconcile(
   // read is UNDER_STRENGTH. Any new caller that passes ignoreMinimum must carry
   // its own equivalent guard, or it re-opens a permanent pre-cutoff shrink.
   //
-  // Finalising is that same moment, and it is the only one that writes status
-  // or allocatedAt. Before it the courts are provisional: they are written to
-  // the bookings so everyone can see them, but the slot stays OPEN — which is
-  // what keeps dueForCutoff finding it, keeps effectsFor silent, and leaves
-  // ALLOCATED with one meaning: this slot's courts are final.
-  const finalising = isAfterCutoff(working, now) || options.ignoreMinimum === true;
-  const released = result.underStrength || !finalising ? 0 : result.released;
+  // Settling is that same moment — the cutoff job (`finalise`) or play-anyway —
+  // and it is the only one that releases courts. Until a slot has been settled
+  // its courts are provisional: they are written to the bookings so everyone can
+  // see them, but the slot stays OPEN — which is what keeps dueForCutoff finding
+  // it and keeps effectsFor silent.
+  //
+  // Once settled, the status keeps following the roster — an UNDER_STRENGTH slot
+  // that an admin fills becomes ALLOCATED, and the club is told its courts — but
+  // nothing more is released: courtCount changes only at the settling itself.
+  const settling = options.finalise === true || options.ignoreMinimum === true;
+  const settled = working.status === 'ALLOCATED' || working.status === 'UNDER_STRENGTH';
+  const released = settling && !result.underStrength ? result.released : 0;
+  const keepsAllocatedAt = result.underStrength || (working.status === 'ALLOCATED' && working.allocatedAt !== null);
 
   working = {
     ...working,
     bookings,
-    ...(finalising
+    ...(settling || settled
       ? {
           status: result.underStrength ? ('UNDER_STRENGTH' as const) : ('ALLOCATED' as const),
-          allocatedAt: result.underStrength ? working.allocatedAt : now.toISOString(),
+          allocatedAt: keepsAllocatedAt ? working.allocatedAt : now.toISOString(),
         }
       : {}),
     courtCount: working.courtCount - released,

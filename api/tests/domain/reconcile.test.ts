@@ -116,7 +116,7 @@ describe('reconcile — provisional allocation before the cutoff', () => {
 
   it('finalises at the cutoff, from a slot that was already grouped', () => {
     const s = slot(TEN.slice(0, 8).map((id, i) => booking(id, i, { court: i < 4 ? 1 : 2 })));
-    const result = reconcile(s, rankOf, AFTER_CUTOFF);
+    const result = reconcile(s, rankOf, AFTER_CUTOFF, { finalise: true });
 
     expect(result.slot.status).toBe('ALLOCATED');
     expect(result.slot.allocatedAt).toBe(AFTER_CUTOFF.toISOString());
@@ -153,14 +153,14 @@ describe('reconcile — promotion into freed seats', () => {
 describe('reconcile — the cutoff', () => {
   it('allocates an unfilled slot once the cutoff has passed', () => {
     const s = slot(TEN.slice(0, 8).map((id, i) => booking(id, i)));
-    const result = reconcile(s, rankOf, AFTER_CUTOFF);
+    const result = reconcile(s, rankOf, AFTER_CUTOFF, { finalise: true });
     expect(result.slot.status).toBe('ALLOCATED');
     expect(result.slot.bookings.filter((b) => b.court !== null)).toHaveLength(8);
   });
 
   it('marks a slot UNDER_STRENGTH when too few confirmed at the cutoff', () => {
     const s = slot(TEN.slice(0, 3).map((id, i) => booking(id, i)));
-    const result = reconcile(s, rankOf, AFTER_CUTOFF);
+    const result = reconcile(s, rankOf, AFTER_CUTOFF, { finalise: true });
     expect(result.slot.status).toBe('UNDER_STRENGTH');
     expect(result.underStrength).toBe(true);
     expect(result.slot.bookings.every((b) => b.court === null)).toBe(true);
@@ -178,7 +178,7 @@ describe('reconcile — permanent court release', () => {
   it('reduces courtCount and accumulates courtsReleased', () => {
     // 3-court slot, only 5 confirmed at the cutoff: one court opens, two released.
     const s = slot(TEN.slice(0, 5).map((id, i) => booking(id, i)), { courtCount: 3 });
-    const result = reconcile(s, rankOf, AFTER_CUTOFF);
+    const result = reconcile(s, rankOf, AFTER_CUTOFF, { finalise: true });
 
     expect(result.released).toBe(2);
     expect(result.slot.courtCount).toBe(1);
@@ -203,7 +203,7 @@ describe('reconcile — permanent court release', () => {
     // courtCount drops to 2 so capacity becomes 10 — below the 11 already confirmed.
     const ids = [...TEN, 'kip'];
     const s = slot(ids.map((id, i) => booking(id, i)), { courtCount: 3 });
-    const result = reconcile(s, rankOf, AFTER_CUTOFF);
+    const result = reconcile(s, rankOf, AFTER_CUTOFF, { finalise: true });
 
     expect(result.slot.courtCount).toBe(2);
     expect(result.slot.bookings.filter((b) => b.status === 'CONFIRMED')).toHaveLength(11);

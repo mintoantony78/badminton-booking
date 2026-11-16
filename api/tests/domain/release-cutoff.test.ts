@@ -148,7 +148,7 @@ describe('C2 — an admin re-allocation before the cutoff must not release a cou
 describe('C2 — the release the spec does want still happens', () => {
   it('releases two courts for the same roster once the cutoff has passed', () => {
     const s = threeCourts(FIFTEEN.slice(0, 7), { status: 'OPEN' });
-    const result = reconcile(s, rankOf, AFTER_CUTOFF);
+    const result = reconcile(s, rankOf, AFTER_CUTOFF, { finalise: true });
 
     expect(result.released).toBe(2);
     expect(result.slot.courtCount).toBe(1);
@@ -163,5 +163,40 @@ describe('C2 — the release the spec does want still happens', () => {
     expect(result.released).toBe(2);
     expect(result.slot.courtCount).toBe(1);
     expect(result.slot.courtsReleased).toBe(2);
+  });
+});
+
+describe('a roster change after the cutoff is not the cutoff', () => {
+  // The reported bug: a four-court slot created inside its last 24 hours lost
+  // three courts the moment an admin added its fourth player, because every
+  // reconcile after the cutoff counted as the cutoff's release decision.
+  it('releases nothing when players are added to an unsettled slot after its cutoff', () => {
+    let s = threeCourts([], { status: 'OPEN' });
+    for (const id of FIFTEEN.slice(0, 7)) {
+      s = reconcile({ ...s, bookings: [...s.bookings, booking(id, s.bookings.length)] }, rankOf, AFTER_CUTOFF).slot;
+      expect(s.courtCount).toBe(3);
+      expect(s.courtsReleased).toBe(0);
+    }
+    // Still provisional, so the cutoff job finds it and settles it once.
+    expect(s.status).toBe('OPEN');
+    expect(capacityOf(s)).toBe(15);
+  });
+
+  it('allocates an UNDER_STRENGTH slot an admin fills, without releasing its courts', () => {
+    const s = threeCourts(FIFTEEN.slice(0, 7), { status: 'UNDER_STRENGTH' });
+    const result = reconcile(s, rankOf, AFTER_CUTOFF);
+
+    expect(result.slot.status).toBe('ALLOCATED');
+    expect(result.slot.allocatedAt).toBe(AFTER_CUTOFF.toISOString());
+    expect(result.released).toBe(0);
+    expect(result.slot.courtCount).toBe(3);
+  });
+
+  it('releases only when the cutoff job settles the slot, and only once', () => {
+    const settled = reconcile(threeCourts(FIFTEEN.slice(0, 7), { status: 'OPEN' }), rankOf, AFTER_CUTOFF, { finalise: true }).slot;
+    expect(settled.courtCount).toBe(1);
+    const again = reconcile(settled, rankOf, AFTER_CUTOFF);
+    expect(again.released).toBe(0);
+    expect(again.slot.courtCount).toBe(1);
   });
 });

@@ -41,7 +41,7 @@ describe('effectsFor', () => {
   it('emails every confirmed player their court when a slot is allocated', () => {
     const before = slot(TEN.map((id, i) => booking(id, i)));
     // At the cutoff, which is when courts stop moving and the club is told.
-    const result = reconcile(before, rankOf, AFTER_CUTOFF);
+    const result = reconcile(before, rankOf, AFTER_CUTOFF, { finalise: true });
     const { emails } = effectsFor(before, result, players);
 
     const allocated = emails.filter((e) => e.template === 'SLOT_ALLOCATED');
@@ -116,7 +116,7 @@ describe('effectsFor', () => {
 
   it('tells the admins when courts are released', () => {
     const before = slot(TEN.slice(0, 5).map((id, i) => booking(id, i)), { courtCount: 3 });
-    const result = reconcile(before, rankOf, AFTER_CUTOFF);
+    const result = reconcile(before, rankOf, AFTER_CUTOFF, { finalise: true });
     const released = effectsFor(before, result, players, ['admin@club.example']).emails
       .filter((e) => e.template === 'COURTS_RELEASED');
 
@@ -126,7 +126,7 @@ describe('effectsFor', () => {
 
   it('tells the admins when a slot is under strength, and tells players nothing yet', () => {
     const before = slot(TEN.slice(0, 3).map((id, i) => booking(id, i)));
-    const result = reconcile(before, rankOf, AFTER_CUTOFF);
+    const result = reconcile(before, rankOf, AFTER_CUTOFF, { finalise: true });
     const emails = effectsFor(before, result, players, ['admin@club.example']).emails;
 
     expect(emails).toHaveLength(1);
@@ -140,7 +140,7 @@ describe('effectsFor', () => {
       booking('kip', 11, { status: 'WAITLISTED' }),
     ];
     const before = slot(bookings); // OPEN, capacity 10 (2 courts x 5) — exactly full
-    const result = reconcile(before, rankOf, AFTER_CUTOFF);
+    const result = reconcile(before, rankOf, AFTER_CUTOFF, { finalise: true });
     const emails = effectsFor(before, result, players).emails;
 
     const allocated = emails.filter((e) => e.template === 'SLOT_ALLOCATED');
@@ -173,7 +173,7 @@ describe('effectsFor', () => {
       booking('kip', 12, { status: 'WAITLISTED' }),
     ];
     const before = slot(bookings);
-    const result = reconcile(before, rankOf, AFTER_CUTOFF);
+    const result = reconcile(before, rankOf, AFTER_CUTOFF, { finalise: true });
     const emails = effectsFor(before, result, players).emails;
 
     const luEmails = emails.filter((e) => e.to === 'lu@example.com');

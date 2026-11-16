@@ -1386,3 +1386,22 @@ input[type="checkbox"] {
    of the layout, so header and main behave as direct children of body — which
    every rule above (the sticky header, the nav drawer, main:has(…)) assumes. */
 #root { display: contents; }
+
+/* A sortable column header: the header text itself is the button, so it
+   drops every button style and keeps the header's own. The arrow shows the
+   current direction; aria-sort on the <th> says it to a screen reader. */
+thead th button.th-sort {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  cursor: pointer;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+thead th button.th-sort:hover,
+thead th[aria-sort] button.th-sort { color: var(--text); }
+thead th button.th-sort:focus-visible { outline: 2px solid var(--stroke-bright); outline-offset: 2px; border-radius: 4px; }
+.th-sort-arrow { font-size: 0.7rem; opacity: 0.8; min-width: 0.7rem; }
