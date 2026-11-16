@@ -72,7 +72,7 @@ export async function rosterAction(req: HttpRequest): Promise<HttpResponseInit> 
       const { playerId } = action;
       const target = await getPlayer(playerId);
       if (!target) return problem(404, 'player not found');
-      const result = await removeFromSlot(slotId, target, who.id, new Date());
+      const result = await removeFromSlot(slotId, target, who.id);
       return 'error' in result ? problem(409, result.error) : json(200, result);
     }
 
@@ -85,7 +85,7 @@ export async function rosterAction(req: HttpRequest): Promise<HttpResponseInit> 
       // Spec section 6.1: only APPROVED players may book, and an admin placing
       // someone is still a booking.
       if (target.status !== 'APPROVED') return problem(409, 'only approved members can be added to a slot');
-      const result = await bookSlot(slotId, target, new Date(), { byAdmin: true });
+      const result = await bookSlot(slotId, target, undefined, { byAdmin: true });
       return 'error' in result ? problem(409, result.error) : json(200, result);
     }
 

@@ -9,7 +9,7 @@ export async function book(req: HttpRequest): Promise<HttpResponseInit> {
   const who = auth.player;
 
   try {
-    const result = await bookSlot(req.params.id ?? '', who, new Date());
+    const result = await bookSlot(req.params.id ?? '', who);
     if ('error' in result) return problem(409, result.error);
     return json(201, result);
   } catch (error) {
@@ -24,7 +24,7 @@ export async function withdraw(req: HttpRequest): Promise<HttpResponseInit> {
   const who = auth.player;
 
   try {
-    const result = await withdrawFromSlot(req.params.id ?? '', who, new Date());
+    const result = await withdrawFromSlot(req.params.id ?? '', who);
     if ('error' in result) return problem(409, result.error);
     return json(200, result);
   } catch (error) {

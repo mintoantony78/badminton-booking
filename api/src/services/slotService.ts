@@ -146,33 +146,39 @@ export function effectsFor(
  * `extraPlayerIds` names players not yet on the slot whose rank the
  * allocator needs — the person booking, above all. Without it a newcomer
  * would be ranked last for the reconcile of their own booking.
+ *
+ * Leave `now` unset for anything a member does: it is then read once the
+ * lock is held, so bookings are stamped in the order they actually land. A
+ * time taken before waiting for the lock would let a request that queued
+ * behind another be stamped earlier than it, and jump it on the waiting list.
  */
 export async function mutateSlot(
   slotId: string,
   transition: (slot: SlotDoc, rankOf: RankOf, now: Date) => { slot: SlotDoc } | { error: string },
   options: ReconcileOptions = {},
-  now: Date = new Date(),
+  now?: Date,
   extraPlayerIds: string[] = [],
-): Promise<{ slot: SlotDoc } | { error: string }> {
+): Promise<{ slot: SlotDoc; at: Date } | { error: string }> {
   return transaction(async (conn) => {
     const before = await readSlot(slotId, conn, true);
     if (!before) return { error: 'slot not found' };
+    const at = now ?? new Date();
 
     // Loaded inside the lock, so no booking can land between reading the
     // ranks and allocating by them (spec D4).
     const players = await loadPlayers([...before.bookings.map((b) => b.playerId), ...extraPlayerIds], conn);
     const rankOf = rankLookup(players);
 
-    const applied = transition(before, rankOf, now);
+    const applied = transition(before, rankOf, at);
     if ('error' in applied) return applied;
-    const reconciled: ReconcileResult = reconcile(applied.slot, rankOf, now, options);
+    const reconciled: ReconcileResult = reconcile(applied.slot, rankOf, at, options);
     await writeSlot(reconciled.slot, conn);
 
     const { emails } = effectsFor(before, reconciled, players, await adminEmails());
     for (const mail of emails) {
       await queueEmail(mail.to, mail.template, mail.payload, conn);
     }
-    return { slot: reconciled.slot };
+    return { slot: reconciled.slot, at };
   });
 }
 
@@ -184,13 +190,13 @@ export async function mutateSlot(
 export async function bookSlot(
   slotId: string,
   player: PlayerDoc,
-  now: Date,
+  now?: Date,
   options: BookingOptions = {},
 ): Promise<{ status: 'CONFIRMED' | 'WAITLISTED'; position: number | null } | { error: string }> {
   let outcome: 'CONFIRMED' | 'WAITLISTED' = 'CONFIRMED';
 
-  const result = await mutateSlot(slotId, (slot) => {
-    const applied = applyBooking(slot, player.id, now, options);
+  const result = await mutateSlot(slotId, (slot, _rankOf, at) => {
+    const applied = applyBooking(slot, player.id, at, options);
     if ('error' in applied) return applied;
     outcome = applied.status;
     return { slot: applied.slot };
@@ -204,7 +210,7 @@ export async function bookSlot(
     status: outcome, position: position ?? 0,
     // Only an admin can book once bookings have closed, so only an admin's
     // booking carries either flag; a member's email is unchanged.
-    ...(options.byAdmin ? { byAdmin: true, bookingsClosed: isAfterCutoff(result.slot, now) } : {}),
+    ...(options.byAdmin ? { byAdmin: true, bookingsClosed: isAfterCutoff(result.slot, result.at) } : {}),
   });
   return { status: outcome, position };
 }
@@ -212,9 +218,9 @@ export async function bookSlot(
 export async function withdrawFromSlot(
   slotId: string,
   player: PlayerDoc,
-  now: Date,
+  now?: Date,
 ): Promise<{ ok: true } | { error: string }> {
-  const result = await mutateSlot(slotId, (slot) => applyWithdrawal(slot, player.id, now), {}, now);
+  const result = await mutateSlot(slotId, (slot, _rankOf, at) => applyWithdrawal(slot, player.id, at), {}, now);
   if ('error' in result) return result;
 
   await queueEmail(player.email, 'WITHDRAWAL_CONFIRMED', {
@@ -227,9 +233,9 @@ export async function removeFromSlot(
   slotId: string,
   target: PlayerDoc,
   adminId: string,
-  now: Date,
+  now?: Date,
 ): Promise<{ ok: true } | { error: string }> {
-  const result = await mutateSlot(slotId, (slot) => applyRemoval(slot, target.id, adminId, now), {}, now);
+  const result = await mutateSlot(slotId, (slot, _rankOf, at) => applyRemoval(slot, target.id, adminId, at), {}, now);
   if ('error' in result) return result;
 
   await queueEmail(target.email, 'REMOVED_BY_ADMIN', {

@@ -118,7 +118,7 @@ describe('rosterAction — add', () => {
 
     expect(res.status).toBe(200);
     expect(res.jsonBody).toEqual({ status: 'WAITLISTED', position: 1 });
-    expect(bookSlotMock).toHaveBeenCalledWith('s1', hana, expect.any(Date), { byAdmin: true });
+    expect(bookSlotMock).toHaveBeenCalledWith('s1', hana, undefined, { byAdmin: true });
   });
 
   it('refuses a player who is not approved, without booking them', async () => {
