@@ -37,6 +37,7 @@ beforeAll(async () => {
   process.env.JWT_SECRET = 'integration-secret-at-least-32-characters';
   process.env.CRON_SECRET = 'integration-cron';
   process.env.LOCAL_DEV = '1';
+  process.env.PUBLIC_BASE_URL = 'http://localhost'; // only the path of a link is followed below
   process.env.ADMIN_EMAILS = 'boss@example.com';
 
   await migrate();
