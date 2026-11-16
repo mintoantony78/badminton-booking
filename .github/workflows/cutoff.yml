@@ -1,0 +1,23 @@
+name: Cutoff tick
+
+on:
+  # The hourly schedule is commented out until the site is actually deployed.
+  # An hourly cron hitting a URL that does not exist yet just generates
+  # failure-notification noise. Uncomment the `schedule:` block below after:
+  #   1. the first successful manual deploy (see deploy.yml), and
+  #   2. the `PUBLIC_BASE_URL` and `CRON_SECRET` repository secrets are set.
+  # schedule:
+  #   - cron: '0 * * * *'
+  workflow_dispatch:
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Poke the cutoff endpoint
+        run: |
+          response=$(curl --silent --show-error --fail-with-body \
+            --max-time 120 \
+            -X POST "${{ secrets.PUBLIC_BASE_URL }}/api/cron/tick" \
+            -H "x-cron-secret: ${{ secrets.CRON_SECRET }}")
+          echo "$response"

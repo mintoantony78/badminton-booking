@@ -1,0 +1,12 @@
+import './routes/register.js';
+import './routes/auth.js';
+import './routes/me.js';
+import './routes/slots.js';
+import './routes/bookings.js';
+import './routes/admin-players.js';
+import './routes/admin-taxonomy.js';
+import './routes/admin-slots.js';
+import './routes/admin-roster.js';
+import './routes/history.js';
+import './routes/billing.js';
+import './routes/cron.js';

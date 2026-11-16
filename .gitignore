@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.env
+.env.local
+local.settings.json
+.omc/
+.claude/worktrees/
+.superpowers/
+.local/

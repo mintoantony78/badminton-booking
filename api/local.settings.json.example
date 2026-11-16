@@ -1,0 +1,16 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "FUNCTIONS_WORKER_RUNTIME": "node",
+    "AzureWebJobsStorage": "",
+    "COSMOS_ENDPOINT": "http://localhost:8081",
+    "COSMOS_KEY": "C2y6yDjf5/R+ob0N8A7Cgv30VRDJIWEHLM+4QDU5DE2nQ9nDuVTqobD4b8mGGyPMbIZnqyMsEcaGQy67XIw/Jw==",
+    "JWT_SECRET": "local-dev-secret-at-least-32-characters-long",
+    "PUBLIC_BASE_URL": "http://localhost:4280",
+    "CRON_SECRET": "local-cron-secret",
+    "EMAIL_TRANSPORT": "console",
+    "LOCAL_DEV": "1",
+    "ADMIN_EMAILS": "admin@example.com",
+    "DEV_AUTH_KEY": "pick-your-own-random-string-here"
+  }
+}

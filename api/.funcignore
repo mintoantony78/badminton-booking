@@ -1,0 +1,23 @@
+tests
+dist/tests
+*.test.ts
+vitest.config.ts
+
+# Local-demo files that must never reach a deployed function app. Both are
+# gitignored, so CI never sees them — but `func azure functionapp publish`
+# packages the working directory, not the git index, so without these two lines
+# a publish from a developer's own machine uploads the JWT and cron secrets, the
+# Cosmos key, and every unredeemed magic-link token sitting in .local/mail/.
+#
+# Verified with `func pack`, not assumed — this matcher is NOT gitignore's:
+#   - bare `.local` (no trailing slash, no glob) excludes the directory and
+#     everything under it; 67 mail files went to 0.
+#   - `.env` matches by prefix, so it also excludes `.env.example`. That is
+#     harmless — the example file documents the repo and has no runtime role —
+#     but it means you cannot read these entries as exact filenames.
+#
+# `local.settings.json` is deliberately NOT listed: Core Tools already omits it
+# from a publish (confirmed absent from the package both before and after this
+# change), and listing it would imply these two entries are redundant too.
+.env
+.local
