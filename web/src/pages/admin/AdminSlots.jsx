@@ -1,0 +1,300 @@
+import { useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import { failed, get, patch, post } from '../../lib/api.js';
+import { when } from '../../lib/dates.js';
+import { usePageData } from '../../lib/hooks.js';
+import { Labelled } from '../../components/Icon.jsx';
+import { MemberPicker } from '../../components/MemberPicker.jsx';
+import { FilterField, FormField, Gate, Message } from '../../components/common.jsx';
+import { toast } from '../../components/Toasts.jsx';
+
+/** A datetime-local value as an ISO instant, or null when it is empty or invalid. */
+const isoOf = (value) => {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.getTime()) ? date.toISOString() : null;
+};
+
+function SlotList({ slots, venues, reload }) {
+  const navigate = useNavigate();
+  const [form, setForm] = useState({
+    venueId: venues[0]?.id ?? '', startsAt: '', endsAt: '', courts: '2', maxPerCourt: '', free: false,
+  });
+  const [message, setMessage] = useState(null);
+  const set = (key) => (event) => {
+    const { type, checked, value } = event.target;
+    setForm((f) => ({ ...f, [key]: type === 'checkbox' ? checked : value }));
+  };
+
+  const create = async () => {
+    // Said in words before anything is sent: an empty field is not worth a round trip.
+    const start = isoOf(form.startsAt);
+    const end = isoOf(form.endsAt);
+    if (start === null || end === null) {
+      setMessage({
+        cls: 'error',
+        text: start === null && end === null
+          ? 'Enter both a start and an end date and time.'
+          : `Enter a valid ${start === null ? 'start' : 'end'} date and time.`,
+      });
+      return;
+    }
+    if (!form.venueId) {
+      setMessage({ cls: 'error', text: 'Add a venue first — a slot has to be somewhere.' });
+      return;
+    }
+    try {
+      await post('/manage/slots', {
+        venueId: form.venueId,
+        startsAt: start,
+        endsAt: end,
+        courtCount: Number(form.courts),
+        // Blank means the server default — only sent when the admin types one.
+        ...(form.maxPerCourt ? { maxPerCourt: Number(form.maxPerCourt) } : {}),
+        free: form.free,
+      });
+      toast(`Slot created — ${when(start)}.`, 'success');
+      setMessage(null);
+      reload();
+    } catch (e) {
+      const detail = failed(e);
+      setMessage({ cls: 'error', text: detail });
+      toast(detail, 'error');
+    }
+  };
+
+  // An admin sees every week here, not just the two a member may book:
+  // slots are created before their week opens.
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2 className="h-icon"><Labelled icon="calendar">Slots</Labelled></h2>
+      </div>
+      <div className="form-grid">
+        <FormField label="Venue">
+          <select value={form.venueId} onChange={set('venueId')}>
+            {venues.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+          </select>
+        </FormField>
+        <FormField label="Starts"><input type="datetime-local" value={form.startsAt} onChange={set('startsAt')} /></FormField>
+        <FormField label="Ends"><input type="datetime-local" value={form.endsAt} onChange={set('endsAt')} /></FormField>
+        <FormField label="Courts"><input type="number" min="1" value={form.courts} onChange={set('courts')} /></FormField>
+        <FormField label="Max per court">
+          <input type="number" min="1" placeholder="5" value={form.maxPerCourt} onChange={set('maxPerCourt')} />
+        </FormField>
+        <label className="form-field form-check">
+          <input type="checkbox" checked={form.free} onChange={set('free')} /><span>Free session</span>
+        </label>
+      </div>
+      <div className="modal-actions">
+        <button type="button" onClick={create}><Labelled icon="plusCircle">Create slot</Labelled></button>
+      </div>
+      <Message value={message} />
+      <div className="table-scroll">
+        <table>
+          <thead><tr><th>When</th><th>Venue</th><th>Booked</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {slots.map((s) => (
+              <tr key={s.id}>
+                <td>{when(s.startsAt)}</td>
+                <td>{s.venueName}</td>
+                <td>{`${s.confirmed}/${s.capacity}`}</td>
+                <td>{s.status}</td>
+                <td>
+                  <button type="button" className="row-action" onClick={() => navigate(`/admin/slots/${s.id}`)}>
+                    <Labelled icon="users">Roster</Labelled>
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+export function AdminSlotsPage() {
+  const state = usePageData(() => Promise.all([get('/slots'), get('/manage/venues')]));
+  return (
+    <Gate state={state}>
+      {([{ slots }, { venues }], reload) => <SlotList slots={slots} venues={venues} reload={reload} />}
+    </Gate>
+  );
+}
+
+/**
+ * One roster row. Each control acts the moment it changes; one the server
+ * refuses is put back, so a row never shows a state the slot is not in. The
+ * parent keys each row on its data, so a successful action — which reloads
+ * the roster — remounts the row from what the server now says.
+ */
+function RosterRow({ r, run, onMessage }) {
+  const confirmed = r.status === 'CONFIRMED';
+  const [status, setStatus] = useState(r.status);
+  const [court, setCourt] = useState(r.court == null ? '' : String(r.court));
+  const [pinned, setPinned] = useState(r.pinned);
+  const sentCourt = useRef(String(r.court ?? ''));
+
+  const changeStatus = async (value) => {
+    setStatus(value);
+    // Confirming a waiting player is an admin override and may go past capacity.
+    const ok = await run({ kind: value === 'CONFIRMED' ? 'promote' : 'demote', playerId: r.playerId });
+    if (!ok) setStatus(r.status);
+  };
+
+  // A new court number moves the player and pins them there. Sent on Enter or
+  // on leaving the box, not on every keystroke, and only once per value.
+  const commitCourt = async () => {
+    if (court === sentCourt.current) return;
+    sentCourt.current = court;
+    const moved = court !== '' && await run({ kind: 'move', playerId: r.playerId, court: Number(court) });
+    if (!moved) { setCourt(String(r.court ?? '')); sentCourt.current = String(r.court ?? ''); }
+  };
+
+  // Ticking pins the player to the court in the box; unticking hands them
+  // back to the allocator, which may then move them.
+  const togglePin = async (next) => {
+    if (next && court === '') {
+      onMessage({ cls: 'error', text: `${r.name} is not on a court yet — type one in the Court box.` });
+      return;
+    }
+    setPinned(next);
+    const ok = await run(next
+      ? { kind: 'move', playerId: r.playerId, court: Number(court) }
+      : { kind: 'unpin', playerId: r.playerId });
+    if (!ok) setPinned(!next);
+  };
+
+  return (
+    <tr>
+      <td>{r.name}</td>
+      <td>{String(r.rank ?? '—')}</td>
+      <td>
+        <select aria-label={`Status for ${r.name}`} value={status} onChange={(e) => changeStatus(e.target.value)}>
+          <option value="CONFIRMED">Confirmed</option>
+          <option value="WAITLISTED">Waiting list</option>
+        </select>
+      </td>
+      {/* Only a confirmed player has a court, so a waiting row's controls are greyed out. */}
+      <td>
+        <input
+          type="number" min="1" style={{ width: '4rem' }} aria-label={`Court for ${r.name}`}
+          disabled={!confirmed} value={court} onChange={(e) => setCourt(e.target.value)}
+          onBlur={commitCourt} onKeyDown={(e) => { if (e.key === 'Enter') commitCourt(); }}
+        />
+      </td>
+      <td>
+        <input type="checkbox" aria-label={`Keep ${r.name} on their court`} disabled={!confirmed}
+          checked={pinned} onChange={(e) => togglePin(e.target.checked)} />
+      </td>
+      <td><button type="button" onClick={() => run({ kind: 'remove', playerId: r.playerId })}>Remove</button></td>
+    </tr>
+  );
+}
+
+function Roster({ slotId, slot, roster, players, reload }) {
+  const navigate = useNavigate();
+  const [message, setMessage] = useState(null);
+  const [pick, setPick] = useState('');
+
+  // True once the action has landed, false if it was refused.
+  const run = async (body, done) => {
+    try {
+      const result = await post(`/manage/slots/${slotId}/roster/actions`, body);
+      done?.(result);
+      setMessage(null);
+      reload();
+      return true;
+    } catch (e) {
+      const detail = failed(e);
+      setMessage({ cls: 'error', text: detail });
+      toast(detail, 'error');
+      return false;
+    }
+  };
+
+  // Offered: approved members without a live place on this slot.
+  const onSlot = new Set(roster.filter((r) => r.status === 'CONFIRMED' || r.status === 'WAITLISTED').map((r) => r.playerId));
+  const candidates = players
+    .filter((p) => p.status === 'APPROVED' && !onSlot.has(p.id))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const add = () => {
+    const chosen = candidates.find((p) => p.id === pick);
+    if (!chosen) {
+      setMessage({ cls: 'error', text: 'Choose a member to add.' });
+      return;
+    }
+    // Same rules as a member's own booking, bar the window.
+    run({ kind: 'add', playerId: chosen.id }, ({ status, position }) => {
+      toast(status === 'CONFIRMED'
+        ? `Added ${chosen.name} — confirmed.`
+        : `Added ${chosen.name} — waiting list #${position}.`, 'success');
+      setPick('');
+    });
+  };
+
+  // Re-prices this session for everyone who played it — even once it is over.
+  // No court moves and nobody is emailed.
+  const toggleFree = async (free) => {
+    try {
+      await patch(`/manage/slots/${slotId}`, { free });
+      toast(free ? 'This session is now free.' : 'This session is charged again.', 'success');
+      reload();
+    } catch (e) {
+      toast(failed(e), 'error');
+    }
+  };
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2 className="h-icon"><Labelled icon="users">{`Roster — ${when(slot.startsAt)}`}</Labelled></h2>
+        <button type="button" onClick={() => navigate('/admin/slots')}><Labelled icon="chevronLeft">All slots</Labelled></button>
+      </div>
+      <p className="muted">
+        {`${slot.confirmed}/${slot.capacity} confirmed, ${slot.courtCount} court(s), status ${slot.status}${slot.free ? ' · free session' : ''}.`}
+      </p>
+      <div className="modal-actions">
+        <button type="button" onClick={() => run({ kind: 'reallocate' })}>Reallocate</button>
+        <button type="button" onClick={() => run({ kind: 'clearPins' })}>Clear pins</button>
+        <label className="form-check">
+          <input type="checkbox" checked={slot.free} onChange={(e) => toggleFree(e.target.checked)} />
+          <span>Free session</span>
+        </label>
+      </div>
+      <div className="modal-actions">
+        <FilterField icon="search">
+          <MemberPicker
+            members={candidates} value={pick} onChange={setPick}
+            placeholder={candidates.length > 0 ? 'Type a name or email…' : 'Every approved member is already on this slot'}
+          />
+        </FilterField>
+        <button type="button" onClick={add}><Labelled icon="plusCircle">Add player</Labelled></button>
+      </div>
+      <Message value={message} />
+      <div className="table-scroll">
+        <table>
+          <thead><tr><th>Name</th><th>Rank</th><th>Status</th><th>Court</th><th>Pinned</th><th /></tr></thead>
+          <tbody>
+            {roster.map((r) => (
+              <RosterRow key={`${r.playerId}|${r.status}|${r.court}|${r.pinned}`} r={r} run={run} onMessage={setMessage} />
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+export function RosterPage() {
+  const { id } = useParams();
+  const state = usePageData(() => Promise.all([get(`/manage/slots/${id}/roster`), get('/manage/players')]), [id]);
+  return (
+    <Gate state={state}>
+      {([{ roster, ...slot }, { players }], reload) => (
+        <Roster slotId={id} slot={slot} roster={roster} players={players} reload={reload} />
+      )}
+    </Gate>
+  );
+}

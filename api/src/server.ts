@@ -19,11 +19,15 @@ import './routes/history.js';
 import './routes/billing.js';
 import './routes/cron.js';
 
-/** The SPA folder: WEB_DIR if set, else `web/` beside `api/` (from src/ under tsx or dist/src/ once built). */
+/**
+ * The built React app: WEB_DIR if set, else `web/dist` beside `api/` (from
+ * src/ under tsx, or dist/src/ once the API is built). Null until
+ * `npm run build` has been run in web/ — the API still works without it.
+ */
 function webDir(): string | null {
   if (process.env.WEB_DIR) return process.env.WEB_DIR;
   const here = fileURLToPath(new URL('.', import.meta.url));
-  for (const candidate of [join(here, '..', '..', 'web'), join(here, '..', '..', '..', 'web')]) {
+  for (const candidate of [join(here, '..', '..', 'web', 'dist'), join(here, '..', '..', '..', 'web', 'dist')]) {
     if (existsSync(join(candidate, 'index.html'))) return candidate;
   }
   return null;
@@ -94,7 +98,11 @@ export function createApp(): express.Express {
   // The SPA uses pushState routing, so every other GET that is not a file
   // gets index.html — what the original navigationFallback did.
   const web = webDir();
-  if (web) {
+  if (!web) {
+    console.warn('web/dist not found — serving the API only. Run `npm run build` in web/, or use `npm run dev` there.');
+  } else {
+    // Vite fingerprints everything under assets/, so those may be cached for good.
+    app.use('/assets', express.static(join(web, 'assets'), { immutable: true, maxAge: '1y' }));
     app.use(express.static(web, { index: 'index.html' }));
     app.use((req, res, next) => {
       if (req.method !== 'GET' && req.method !== 'HEAD') return next();
