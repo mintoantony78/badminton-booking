@@ -261,6 +261,24 @@ describe('admin', () => {
     expect((await call('POST', `/manage/slots/${slot.id}/roster/actions`, 'bo', { kind: 'reallocate' })).status).toBe(403);
   });
 
+  it('keeps all of a slot\'s courts while an admin fills it inside its last 24 hours', async () => {
+    // The reported bug: a 4-court slot created for later today showed 0/20,
+    // then dropped to one court (x/5) when the admin added the fourth player.
+    const start = new Date(Date.now() + 6 * 3_600_000);
+    start.setUTCMinutes(17, 0, 0);
+    const created = await call('POST', '/manage/slots', 'admin', {
+      venueId: 'venue-a', startsAt: start.toISOString(),
+      endsAt: new Date(start.getTime() + 7_200_000).toISOString(), courtCount: 4, maxPerCourt: 5,
+    });
+    const id = created.body.slot.id as string;
+    for (const name of ['bo', 'cleo', 'dev', 'eze', 'fay', 'gus']) {
+      expect((await call('POST', `/manage/slots/${id}/roster/actions`, 'admin', { kind: 'add', playerId: `p_${name}` })).body)
+        .toMatchObject({ status: 'CONFIRMED' });
+    }
+    expect((await call('GET', `/manage/slots/${id}/roster`, 'admin')).body)
+      .toMatchObject({ confirmed: 6, capacity: 20, courtCount: 4, courtsReleased: 0 });
+  });
+
   it('creates, edits and cancels slots, refusing a duplicate', async () => {
     const startsAt = bookableStart(0.5);
     const endsAt = new Date(Date.parse(startsAt) + 7_200_000).toISOString();
@@ -366,7 +384,13 @@ describe('cron tick', () => {
 
     expect((await readSlot(due.id))!.status).toBe('ALLOCATED');
     expect((await readSlot(finished.id))!.status).toBe('CANCELLED');
-    expect(await outboxCount('SLOT_ALLOCATED')).toBe(4);
+    // Counted for this slot alone: other tests' slots inside their cutoff are
+    // settled by this same tick, and are told their courts too.
+    const allocatedHere = await select<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM outbox WHERE template = 'SLOT_ALLOCATED' AND JSON_UNQUOTE(JSON_EXTRACT(payload, '$.startsAt')) = ?",
+      [due.startsAt],
+    );
+    expect(Number(allocatedHere[0]!.n)).toBe(4);
     const pending = await select<{ n: number }>("SELECT COUNT(*) AS n FROM outbox WHERE status <> 'SENT'");
     expect(Number(pending[0]!.n)).toBe(0);
 

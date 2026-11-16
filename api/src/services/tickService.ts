@@ -68,7 +68,7 @@ export async function runTick(now: Date = new Date()): Promise<{
   //    queued emails would never reach dispatchOutbox in step 3.
   for (const slot of await dueForCutoff(now)) {
     try {
-      const result = await mutateSlot(slot.id, (s) => ({ slot: s }), {}, now);
+      const result = await mutateSlot(slot.id, (s) => ({ slot: s }), { finalise: true }, now);
       if (!('error' in result)) finalised++;
     } catch (error) {
       console.error(`tick: failed to finalise slot ${slot.id}`, error);
