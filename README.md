@@ -9,9 +9,9 @@ This is a port of
 [badminton-court-booking](https://github.com/mintoaa77-Cool/badminton-court-booking)
 from Azure Functions + Cosmos DB to **Node.js (Express) + MySQL**. The
 original repository is unchanged. The domain logic (allocation, booking,
-billing, history) and the web app are carried over as they were; the
-first commit in this repository is the untouched original, so
-`git diff HEAD~1` shows everything the port changed.
+billing, history) is carried over as it was, and the web app has been
+rewritten in **React** (built with Vite) with the same screens, behaviour and
+styling. The first commit in this repository is the untouched original.
 
 Design: `docs/superpowers/specs/2026-09-04-badminton-booking-design.md`
 (written for the Cosmos version — the behaviour it specifies still holds;
@@ -21,7 +21,7 @@ the storage sections are superseded by `api/db/schema.sql`).
 
 ```
 /api                 Node 20 + TypeScript + Express — the whole HTTP API,
-                     and the server that also serves /web.
+                     and the server that also serves the built web app.
   src/domain/        Pure business rules. No I/O; a test enforces it.
   src/infra/         MySQL access (db.ts, players.ts, slots.ts, …), auth,
                      email outbox, the route table (http.ts).
@@ -31,8 +31,15 @@ the storage sections are superseded by `api/db/schema.sql`).
   src/main.ts        Starts the server (and optionally the hourly tick).
   db/schema.sql      The whole MySQL schema (idempotent).
   scripts/           migrate, seed, manage-account.
-/web                 The SPA: plain HTML, CSS and ES modules, no framework
-                     and no build step. Unchanged from the original.
+/web                 The React app (Vite). `npm run build` → web/dist,
+                     which the API serves; `npm run dev` for hot reload.
+  src/main.jsx       Entry point: router and app shell.
+  src/App.jsx        Header, nav drawer, session, top-level routes.
+  src/pages/         One component per screen; admin/ for the admin area.
+  src/components/    Shared pieces: icons, modal, toasts, member picker,
+                     statement, history table, page gate.
+  src/lib/           API client, data hooks, dates and money helpers.
+  src/style.css      All the styling (unchanged from the original).
 Dockerfile           One image for API + web app.
 docker-compose.yml   Local MySQL 8.4.
 .github/workflows/
@@ -110,15 +117,36 @@ end — so the demo shows real dues.
 
 ### Run it
 
+Build the web app once, then start the API, which serves both:
+
 ```
-cd api
-npm run dev          # tsx, restarts on change
+cd web
+npm ci
+npm run build        # writes web/dist
+
+cd ../api
+npm run dev          # tsx, restarts on API changes
 ```
 
-One process serves the API under `/api` and the web app at everything else.
-Open **http://localhost:4280**. (For a production-style run: `npm run build`
-then `npm start`, which needs the environment variables set some other way —
-see *Deploying* below.)
+Open **http://localhost:4280** — the API under `/api`, the React app at
+everything else. Every URL in the walkthrough below assumes this.
+
+**Working on the frontend?** Keep the API running and, in a second terminal,
+start Vite for instant reloads:
+
+```
+cd web
+npm run dev          # http://localhost:5173, proxies /api to :4280
+```
+
+Use http://localhost:5173 while you do. Sign-in links point at
+`PUBLIC_BASE_URL`, so set it to `http://localhost:5173` in `api/.env` (and
+restart the API) for a magic link to land you back in the Vite app; the
+session cookie is shared between the two ports either way.
+
+For a production-style run: `npm run build` in both folders, then
+`npm start` in `api/`, with the environment variables set some other way —
+see *Deploying* below.
 
 ### Signing in and reading mail
 
@@ -560,6 +588,8 @@ payments make it up whatever the rates.
   `docker ps` to show `badminton-mysql` as `(healthy)`. If something else
   already holds port 3306 (another MySQL, say), stop it or change the port
   mapping in `docker-compose.yml` and `MYSQL_PORT` in `api/.env` to match.
+- **http://localhost:4280 says "Cannot GET /"** — `web/dist` does not exist yet. Run
+  `npm run build` in `web/` (the API logs a warning about this at start-up).
 - **"Cannot reach the API" fills the page** — the server has stopped.
   Restart `npm run dev` and click **Retry**; the session lives in a cookie,
   so you stay signed in.
@@ -639,7 +669,7 @@ docker run --env-file api/.env -p 8080:8080 badminton
 | `BREVO_API_KEY` / `BREVO_SENDER` | Send mail through Brevo when SMTP is not configured |
 | `EMAIL_TRANSPORT` | `console` for local demos only: write mail to `api/.local/mail/` instead of sending |
 | `LOCAL_DEV` | `1` only for plain-HTTP local runs (drops the cookie's `Secure` flag) |
-| `WEB_DIR` | Override where the SPA files are served from (the Docker image sets it) |
+| `WEB_DIR` | Override where the built web app is served from (default `web/dist`; the Docker image sets it) |
 | `DEV_AUTH_KEY` | Demo only — **never in production**. Enables `GET /api/auth/dev-login?email=…&key=…`, a standing sign-in link |
 
 ## Accounts from the command line

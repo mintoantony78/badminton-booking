@@ -1,6 +1,6 @@
 /**
- * Money and hours as the screens show them. The API speaks whole pence (spec
- * B7); this is the only place pence become pounds, and pounds pence.
+ * Money and hours as the screens show them. The API speaks whole pence; this
+ * is the only place pence become pounds, and pounds pence.
  */
 export function pounds(pence) {
   const sign = pence < 0 ? '−' : '';
@@ -38,6 +38,6 @@ export const balanceClass = (pence) => (pence > 0 ? 'amount-owed' : pence < 0 ? 
 
 /**
  * A fresh id for one bulk submission. The screen keeps it only to resend that
- * same submission after a failure — never for a different one (spec §3.2).
+ * same submission after a failure — never for a different one.
  */
 export const newBatchId = () => `batch_${crypto.randomUUID()}`;

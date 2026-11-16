@@ -1,22 +1,12 @@
 /**
- * Inline SVG icons.
+ * Inline SVG icons, hand-authored: one module, works offline, and because
+ * every stroke is `currentColor` an icon takes the colour of whatever it sits
+ * in. One outline style: 24×24 box, 1.75 stroke, round caps and joins.
  *
- * Hand-authored rather than pulled from a library, because `web/` has no
- * bundler and no dependencies: an npm icon package cannot be imported, and a
- * CDN icon font would add a network dependency and a flash of unstyled text on
- * every load. Inline SVG costs one module, works offline, and — because every
- * stroke is `currentColor` — an icon is automatically the colour of whatever
- * it sits in, so a pill's icon matches its pill without a second rule.
- *
- * One consistent outline style: 24×24 box, 1.75 stroke, round caps and joins.
- *
- * Icons here are decorative. Every one of them sits beside text that says the
- * same thing, because this project does not let shape or colour carry meaning
- * on its own — see the pill states in style.css. That is why they carry
- * `aria-hidden`: a screen reader should read the label, not the picture.
+ * Icons here are decorative. Every one sits beside text that says the same
+ * thing — shape or colour never carries meaning on its own — so each is
+ * aria-hidden and a screen reader reads the label instead.
  */
-
-const NS = 'http://www.w3.org/2000/svg';
 
 // Each entry is a list of [tag, attrs] children of a shared 24×24 <svg>.
 const PATHS = {
@@ -85,22 +75,14 @@ const PATHS = {
     ['path', { d: 'M12 8v5M12 16.5v.01' }],
   ],
   // A three-quarter ring: the gap is what makes the rotation visible. Spun by
-  // .icon-spin in style.css, which prefers-reduced-motion stops — the word
-  // beside it ("Booking…") is what actually reports the wait.
-  spinner: [
-    ['path', { d: 'M12 3a9 9 0 1 0 9 9' }],
-  ],
-  // A shut padlock, for the end of the booking window. "Full" already has the
-  // barred circle, and two states wearing one glyph is a state fewer.
+  // .icon-spin, which prefers-reduced-motion stops — the word beside it is
+  // what actually reports the wait.
+  spinner: [['path', { d: 'M12 3a9 9 0 1 0 9 9' }]],
   lock: [
     ['rect', { x: 4, y: 10.5, width: 16, height: 10.5, rx: 2 }],
     ['path', { d: 'M8 10.5V7a4 4 0 0 1 8 0v3.5' }],
   ],
-  // A place held rather than settled: the Booked pill, against the tick that
-  // marks a confirmed one.
   bookmark: [['path', { d: 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z' }]],
-  // The admin's members list: one person plus a plus, against userMinus's
-  // person plus a minus, so add and remove read as a pair.
   userPlus: [
     ['circle', { cx: 9, cy: 8, r: 4 }],
     ['path', { d: 'M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 5 2.7M18 11v6M15 14h6' }],
@@ -125,40 +107,24 @@ const PATHS = {
     ['path', { d: 'M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9-9-9z' }],
     ['path', { d: 'M7.5 7.5v.01' }],
   ],
-  // The nav-drawer toggle on narrow screens. Swaps for `close` once the
-  // drawer is open, the same open/shut pair every hamburger button uses.
   menu: [['path', { d: 'M4 6h16M4 12h16M4 18h16' }]],
   close: [['path', { d: 'M6 6l12 12M18 6L6 18' }]],
-  // The admin subnav dropdown's caret. Rotates 180° when open (see
-  // .subnav-dropdown-open in style.css) rather than swapping icons, since
-  // it is already a plain directional arrow.
   chevronDown: [['path', { d: 'M6 9l6 6 6-6' }]],
 };
 
-/**
- * Build one icon. `name` must be a key of PATHS; an unknown name returns null
- * rather than throwing, so a typo costs an icon and not the whole page.
- */
-export function icon(name, className = '') {
+/** An unknown name renders nothing rather than throwing: a typo costs an icon, not the page. */
+export function Icon({ name, className = '' }) {
   const parts = PATHS[name];
   if (!parts) return null;
-
-  const svg = document.createElementNS(NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.75');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', `icon ${className}`.trim());
-
-  for (const [tag, attrs] of parts) {
-    const node = document.createElementNS(NS, tag);
-    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
-    svg.append(node);
-  }
-  return svg;
+  return (
+    <svg
+      viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+      className={`icon ${className}`.trim()}
+    >
+      {parts.map(([Tag, attrs], i) => <Tag key={i} {...attrs} />)}
+    </svg>
+  );
 }
 
 /** The icon that goes with each history outcome code. */
@@ -169,3 +135,8 @@ export const OUTCOME_ICON = {
   REMOVED: 'userMinus',
   SLOT_CANCELLED: 'xCircle',
 };
+
+/** An icon followed by its words — the shape of nearly every button and heading. */
+export function Labelled({ icon, children, iconClass }) {
+  return <><Icon name={icon} className={iconClass} /><span>{children}</span></>;
+}

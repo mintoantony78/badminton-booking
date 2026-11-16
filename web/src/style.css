@@ -1381,3 +1381,8 @@ input[type="checkbox"] {
   table { font-size: 0.88rem; }
   thead th, tbody td { padding: 0.5rem 0.5rem; }
 }
+
+/* React mounts the app into #root. `display: contents` takes that wrapper out
+   of the layout, so header and main behave as direct children of body — which
+   every rule above (the sticky header, the nav drawer, main:has(…)) assumes. */
+#root { display: contents; }
