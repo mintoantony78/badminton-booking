@@ -1,7 +1,6 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
 import { requireAdmin, requirePlayer } from '../infra/auth.js';
-import { json, problem } from '../infra/http.js';
-import { ConflictExhausted } from '../infra/cosmos.js';
+import { json, problem, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
+import { ConflictExhausted } from '../infra/db.js';
 import {
   BATCH_ID, billingStart, lineError, removePeriod, sessionCharges, statement, summaries, upsertPeriod,
   type PeriodInput, type PeriodsResult,
@@ -262,14 +261,14 @@ export async function myAccount(req: HttpRequest): Promise<HttpResponseInit> {
 }
 
 // `manage/`, not `admin/`: the Functions host reserves the admin prefix.
-app.http('listRates', { methods: ['GET'], route: 'manage/rates', authLevel: 'anonymous', handler: listRates });
-app.http('saveRate', { methods: ['POST'], route: 'manage/rates', authLevel: 'anonymous', handler: saveRate });
-app.http('deleteRate', { methods: ['DELETE'], route: 'manage/rates/{id}', authLevel: 'anonymous', handler: deleteRate });
+route('GET', 'manage/rates', listRates);
+route('POST', 'manage/rates', saveRate);
+route('DELETE', 'manage/rates/:id', deleteRate);
 
-app.http('addLines', { methods: ['POST'], route: 'manage/accounts/lines', authLevel: 'anonymous', handler: addLines });
-app.http('editLine', { methods: ['PATCH'], route: 'manage/accounts/{playerId}/lines/{lineId}', authLevel: 'anonymous', handler: editLine });
-app.http('deleteLine', { methods: ['DELETE'], route: 'manage/accounts/{playerId}/lines/{lineId}', authLevel: 'anonymous', handler: deleteLine });
+route('POST', 'manage/accounts/lines', addLines);
+route('PATCH', 'manage/accounts/:playerId/lines/:lineId', editLine);
+route('DELETE', 'manage/accounts/:playerId/lines/:lineId', deleteLine);
 
-app.http('listAccounts', { methods: ['GET'], route: 'manage/accounts', authLevel: 'anonymous', handler: listAccounts });
-app.http('playerStatement', { methods: ['GET'], route: 'manage/accounts/{playerId}', authLevel: 'anonymous', handler: playerStatement });
-app.http('myAccount', { methods: ['GET'], route: 'me/account', authLevel: 'anonymous', handler: myAccount });
+route('GET', 'manage/accounts', listAccounts);
+route('GET', 'manage/accounts/:playerId', playerStatement);
+route('GET', 'me/account', myAccount);

@@ -1,7 +1,7 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
-import { containers, readSlot } from '../infra/cosmos.js';
+import { toSqlTime } from '../infra/db.js';
+import { findSlots, HAS_PLAYER, readSlot } from '../infra/slots.js';
 import { requireApproved } from '../infra/auth.js';
-import { json, problem } from '../infra/http.js';
+import { json, problem, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
 import { capacityOf, cutoffAt, opensAt } from '../domain/rules.js';
 import { addDays, londonDay, weekOf } from '../domain/week.js';
 import { confirmedOf, isLive, waitlistOf, waitlistPosition } from '../domain/booking.js';
@@ -124,10 +124,7 @@ export async function listSlots(req: HttpRequest): Promise<HttpResponseInit> {
   if ('response' in auth) return auth.response;
 
   const now = new Date();
-  const { resources } = await containers.slots.items.query<SlotDoc>({
-    query: 'SELECT * FROM c WHERE c.endsAt >= @now AND c.status != "CANCELLED" ORDER BY c.startsAt ASC',
-    parameters: [{ name: '@now', value: now.toISOString() }],
-  }).fetchAll();
+  const resources = await findSlots("s.ends_at >= ? AND s.status != 'CANCELLED'", [toSqlTime(now.toISOString())]);
 
   // The week window is applied here rather than in the query: the boundary is a
   // London date, and the stored times are instants, so the two only line up
@@ -164,10 +161,7 @@ export async function myBookings(req: HttpRequest): Promise<HttpResponseInit> {
   if ('response' in auth) return auth.response;
   const who = auth.player;
 
-  const { resources } = await containers.slots.items.query<SlotDoc>({
-    query: 'SELECT * FROM c WHERE c.endsAt >= @now ORDER BY c.startsAt ASC',
-    parameters: [{ name: '@now', value: new Date().toISOString() }],
-  }).fetchAll();
+  const resources = await findSlots(`s.ends_at >= ? AND ${HAS_PLAYER}`, [toSqlTime(new Date().toISOString()), who.id]);
 
   const rows = resources
     .map((slot) => ({
@@ -198,6 +192,6 @@ export async function myBookings(req: HttpRequest): Promise<HttpResponseInit> {
   return json(200, { bookings: mine });
 }
 
-app.http('listSlots', { methods: ['GET'], route: 'slots', authLevel: 'anonymous', handler: listSlots });
-app.http('getSlot', { methods: ['GET'], route: 'slots/{id}', authLevel: 'anonymous', handler: getSlot });
-app.http('myBookings', { methods: ['GET'], route: 'me/bookings', authLevel: 'anonymous', handler: myBookings });
+route('GET', 'slots', listSlots);
+route('GET', 'slots/:id', getSlot);
+route('GET', 'me/bookings', myBookings);

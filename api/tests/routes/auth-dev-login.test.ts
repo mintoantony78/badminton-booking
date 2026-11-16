@@ -1,25 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { HttpRequest } from '@azure/functions';
+import type { HttpRequest } from '../../src/infra/http.js';
 
-const { playersItem, indexItem } = vi.hoisted(() => ({
-  playersItem: vi.fn(),
-  indexItem: vi.fn(),
-}));
+const { byEmail } = vi.hoisted(() => ({ byEmail: vi.fn() }));
 
-vi.mock('../../src/infra/cosmos.js', () => ({
-  containers: {
-    players: { item: playersItem },
-    emailIndex: { item: indexItem },
-  },
-}));
+vi.mock('../../src/infra/players.js', () => ({ getPlayerByEmail: byEmail }));
 
 import { devLogin } from '../../src/routes/auth.js';
 
 const APPROVED = { id: 'p_1', email: 'a@example.com', status: 'APPROVED' };
-
-function indexHit(playerId: string | null) {
-  indexItem.mockReturnValue({ read: async () => ({ resource: playerId ? { playerId } : undefined }) });
-}
 
 function req(query: string): HttpRequest {
   return { url: `https://club.example/api/auth/dev-login${query}` } as unknown as HttpRequest;
@@ -52,7 +40,7 @@ describe('devLogin', () => {
 
   it('answers 404 for an unknown email, even with the correct key', async () => {
     process.env.DEV_AUTH_KEY = 'the-real-secret';
-    indexHit(null);
+    byEmail.mockResolvedValue(null);
     const res = await devLogin(req('?email=nobody@example.com&key=the-real-secret'));
     expect(res.status).toBe(404);
   });
@@ -60,8 +48,7 @@ describe('devLogin', () => {
   it('answers 404 for a REJECTED or DEACTIVATED player — the same gate issueMagicLink applies', async () => {
     process.env.DEV_AUTH_KEY = 'the-real-secret';
     for (const status of ['REJECTED', 'DEACTIVATED']) {
-      indexHit('p_1');
-      playersItem.mockReturnValue({ read: async () => ({ resource: { ...APPROVED, status } }) });
+      byEmail.mockResolvedValue({ ...APPROVED, status });
       const res = await devLogin(req('?email=a@example.com&key=the-real-secret'));
       expect(res.status).toBe(404);
     }
@@ -69,8 +56,7 @@ describe('devLogin', () => {
 
   it('signs an APPROVED player in and redirects home, cookie set', async () => {
     process.env.DEV_AUTH_KEY = 'the-real-secret';
-    indexHit('p_1');
-    playersItem.mockReturnValue({ read: async () => ({ resource: APPROVED }) });
+    byEmail.mockResolvedValue(APPROVED);
 
     const res = await devLogin(req('?email=a@example.com&key=the-real-secret'));
     const headers = res.headers as Record<string, string>;
@@ -82,8 +68,7 @@ describe('devLogin', () => {
 
   it('signs a PENDING player in too — they may sign in even though they cannot book', async () => {
     process.env.DEV_AUTH_KEY = 'the-real-secret';
-    indexHit('p_1');
-    playersItem.mockReturnValue({ read: async () => ({ resource: { ...APPROVED, status: 'PENDING' } }) });
+    byEmail.mockResolvedValue({ ...APPROVED, status: 'PENDING' });
 
     const res = await devLogin(req('?email=a@example.com&key=the-real-secret'));
 

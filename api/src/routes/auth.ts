@@ -1,7 +1,6 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
 import { consumeMagicLink, findPlayerByEmail, issueMagicLink } from '../services/playerService.js';
 import { clearCookie, sessionCookie, signSession } from '../infra/jwt.js';
-import { json } from '../infra/http.js';
+import { json, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
 
 function baseUrl(): string {
   const value = process.env.PUBLIC_BASE_URL;
@@ -68,7 +67,7 @@ export async function devLogin(req: HttpRequest): Promise<HttpResponseInit> {
   };
 }
 
-app.http('requestLink', { methods: ['POST'], route: 'auth/request-link', authLevel: 'anonymous', handler: requestLink });
-app.http('authCallback', { methods: ['GET'], route: 'auth/callback', authLevel: 'anonymous', handler: callback });
-app.http('logout', { methods: ['POST'], route: 'auth/logout', authLevel: 'anonymous', handler: logout });
-app.http('devLogin', { methods: ['GET'], route: 'auth/dev-login', authLevel: 'anonymous', handler: devLogin });
+route('POST', 'auth/request-link', requestLink);
+route('GET', 'auth/callback', callback);
+route('POST', 'auth/logout', logout);
+route('GET', 'auth/dev-login', devLogin);

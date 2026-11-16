@@ -1,11 +1,12 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
-import { containers } from '../infra/cosmos.js';
+import { select } from '../infra/db.js';
+import { deletePlayerRow, getPlayer, listPlayers as findPlayers, savePlayer } from '../infra/players.js';
+import { getCategory } from '../infra/taxonomy.js';
 import { requireAdmin } from '../infra/auth.js';
-import { json, problem } from '../infra/http.js';
+import { json, problem, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
 import { queueEmail } from '../infra/email.js';
 import { registerPlayer } from '../services/playerService.js';
 import { hasAccountLines } from '../services/billingService.js';
-import type { CategoryDoc, EmailIndexDoc, PlayerDoc } from '../domain/types.js';
+import type { PlayerDoc } from '../domain/types.js';
 
 export function approvePlayer(
   target: PlayerDoc,
@@ -42,14 +43,10 @@ export async function listPlayers(req: HttpRequest): Promise<HttpResponseInit> {
   const who = auth.player;
 
   const status = new URL(req.url).searchParams.get('status');
-  const query = status
-    ? { query: 'SELECT * FROM c WHERE c.status = @s ORDER BY c.createdAt ASC', parameters: [{ name: '@s', value: status }] }
-    : { query: 'SELECT * FROM c' };
-
-  const { resources } = await containers.players.items.query<PlayerDoc>(query).fetchAll();
+  const resources = await findPlayers(status ?? undefined);
 
   // Sort in application code to ensure ranked players appear before unranked.
-  // Cosmos ORDER BY c.rank ASC places null before numbers, which would show
+  // ORDER BY rank ASC places null before numbers, which would show
   // pending/rejected players first. Group ranked (rank ASC) then unranked.
   if (!status) {
     resources.sort((a, b) => {
@@ -67,10 +64,9 @@ export async function listPlayers(req: HttpRequest): Promise<HttpResponseInit> {
  * Add a member the admin already knows about, rather than waiting for them to
  * register and then approving them.
  *
- * The address is claimed through `registerPlayer` — the same path
- * self-registration takes — because that is where the emailIndex claim
- * protocol lives, and a second implementation of it is a second way for two
- * people to end up on one address. The player is then approved in the same
+ * The player is created through `registerPlayer` — the same path
+ * self-registration takes — so a duplicate address is refused in exactly one
+ * place. The player is then approved in the same
  * request, so they arrive ranked, in a category, and able to book.
  */
 export async function createPlayer(req: HttpRequest): Promise<HttpResponseInit> {
@@ -106,10 +102,9 @@ export async function createPlayer(req: HttpRequest): Promise<HttpResponseInit> 
   if ('error' in approved) return problem(400, approved.error);
   const player: PlayerDoc = { ...approved, isAdmin: body.isAdmin === true };
 
-  await containers.players.item(player.id, player.id).replace(player);
+  await savePlayer(player);
 
-  const { resource: category } = await containers.categories
-    .item(player.categoryId!, player.categoryId!).read<CategoryDoc>();
+  const category = await getCategory(player.categoryId!);
   await queueEmail(player.email, 'REGISTRATION_APPROVED', {
     rank: player.rank, category: category?.name ?? 'unassigned',
   });
@@ -119,15 +114,14 @@ export async function createPlayer(req: HttpRequest): Promise<HttpResponseInit> 
 
 /** Every slot — past or future — on which this player holds any booking entry. */
 async function bookingCount(playerId: string): Promise<number> {
-  const { resources } = await containers.slots.items.query<{ id: string }>({
-    query: 'SELECT c.id FROM c WHERE EXISTS(SELECT VALUE b FROM b IN c.bookings WHERE b.playerId = @id)',
-    parameters: [{ name: '@id', value: playerId }],
-  }).fetchAll();
-  return resources.length;
+  const [row] = await select<{ slots: number }>(
+    'SELECT COUNT(DISTINCT slot_id) AS slots FROM bookings WHERE player_id = ?', [playerId],
+  );
+  return Number(row?.slots ?? 0);
 }
 
 /**
- * Delete a member outright — the document and their claim on the address, so
+ * Delete a member outright — the row, and with it their claim on the address, so
  * it can be registered again.
  *
  * Refused for anyone who has ever booked, the same way a venue with future
@@ -143,7 +137,7 @@ export async function deletePlayer(req: HttpRequest): Promise<HttpResponseInit> 
   const who = auth.player;
 
   const id = req.params.id ?? '';
-  const { resource: target } = await containers.players.item(id, id).read<PlayerDoc>();
+  const target = await getPlayer(id);
   if (!target) return problem(404, 'player not found');
 
   if (target.id === who.id) {
@@ -165,18 +159,8 @@ export async function deletePlayer(req: HttpRequest): Promise<HttpResponseInit> 
       + '— deactivate them instead');
   }
 
-  // The player first: if the index delete then fails, what is left is a
-  // stranded index row, which the registration path already takes over once
-  // the claim goes stale — the reverse order would leave a member who cannot
-  // sign in and no obvious sign of why.
-  await containers.players.item(id, id).delete();
-  try {
-    const key = target.email.trim().toLowerCase();
-    const { resource: index } = await containers.emailIndex.item(key, key).read<EmailIndexDoc>();
-    if (index?.playerId === target.id) await containers.emailIndex.item(key, key).delete();
-  } catch {
-    // Best effort, for the reason above.
-  }
+  // The address lives on the player row, so deleting it frees the address too.
+  await deletePlayerRow(id);
 
   return json(200, { deleted: target.id });
 }
@@ -187,7 +171,7 @@ export async function updatePlayer(req: HttpRequest): Promise<HttpResponseInit> 
   const who = auth.player;
 
   const id = req.params.id ?? '';
-  const { resource: target } = await containers.players.item(id, id).read<PlayerDoc>();
+  const target = await getPlayer(id);
   if (!target) return problem(404, 'player not found');
 
   const body = (await req.json().catch(() => null)) as {
@@ -228,9 +212,8 @@ export async function updatePlayer(req: HttpRequest): Promise<HttpResponseInit> 
       if (body.name !== undefined && !body.name.trim()) {
         return problem(400, 'name is required');
       }
-      // Email is deliberately not editable: the address is a claimed row in
-      // emailIndex, and moving it is a two-document transaction with its own
-      // race — a member who needs a new address registers with it.
+      // Email is deliberately not editable: it is the member's sign-in
+      // identity — a member who needs a new address registers with it.
       updated = {
         ...target,
         ...(body.name !== undefined ? { name: body.name.trim() } : {}),
@@ -243,11 +226,10 @@ export async function updatePlayer(req: HttpRequest): Promise<HttpResponseInit> 
     }
   }
 
-  await containers.players.item(id, id).replace(updated);
+  await savePlayer(updated);
 
   if (body.action === 'approve') {
-    const { resource: category } = await containers.categories
-      .item(updated.categoryId!, updated.categoryId!).read<CategoryDoc>();
+    const category = await getCategory(updated.categoryId!);
     await queueEmail(updated.email, 'REGISTRATION_APPROVED', {
       rank: updated.rank, category: category?.name ?? 'unassigned',
     });
@@ -259,7 +241,7 @@ export async function updatePlayer(req: HttpRequest): Promise<HttpResponseInit> 
   return json(200, { player: updated });
 }
 
-app.http('listPlayers', { methods: ['GET'], route: 'manage/players', authLevel: 'anonymous', handler: listPlayers });
-app.http('createPlayer', { methods: ['POST'], route: 'manage/players', authLevel: 'anonymous', handler: createPlayer });
-app.http('deletePlayer', { methods: ['DELETE'], route: 'manage/players/{id}', authLevel: 'anonymous', handler: deletePlayer });
-app.http('updatePlayer', { methods: ['POST'], route: 'manage/players/{id}', authLevel: 'anonymous', handler: updatePlayer });
+route('GET', 'manage/players', listPlayers);
+route('POST', 'manage/players', createPlayer);
+route('DELETE', 'manage/players/:id', deletePlayer);
+route('POST', 'manage/players/:id', updatePlayer);

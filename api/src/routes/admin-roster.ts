@@ -1,11 +1,10 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
 import { requireAdmin } from '../infra/auth.js';
-import { json, problem } from '../infra/http.js';
-import { ConflictExhausted, containers } from '../infra/cosmos.js';
+import { json, problem, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
+import { ConflictExhausted } from '../infra/db.js';
+import { getPlayer } from '../infra/players.js';
 import { applyRosterAction, type RequestedAction } from '../domain/booking.js';
 import { bookSlot, mutateSlot, removeFromSlot } from '../services/slotService.js';
 import { cancelSlotById } from './admin-slots.js';
-import type { PlayerDoc } from '../domain/types.js';
 
 const KINDS = ['move', 'swap', 'promote', 'demote', 'unpin', 'clearPins', 'reallocate', 'remove', 'add'] as const;
 
@@ -71,7 +70,7 @@ export async function rosterAction(req: HttpRequest): Promise<HttpResponseInit> 
   try {
     if (action.kind === 'remove') {
       const { playerId } = action;
-      const { resource: target } = await containers.players.item(playerId, playerId).read<PlayerDoc>();
+      const target = await getPlayer(playerId);
       if (!target) return problem(404, 'player not found');
       const result = await removeFromSlot(slotId, target, who.id, new Date());
       return 'error' in result ? problem(409, result.error) : json(200, result);
@@ -81,7 +80,7 @@ export async function rosterAction(req: HttpRequest): Promise<HttpResponseInit> 
       // Handled here rather than in applyRosterAction for the same reason as
       // `remove`: the booking email needs the target's address.
       const { playerId } = action;
-      const { resource: target } = await containers.players.item(playerId, playerId).read<PlayerDoc>();
+      const target = await getPlayer(playerId);
       if (!target) return problem(404, 'player not found');
       // Spec section 6.1: only APPROVED players may book, and an admin placing
       // someone is still a booking.
@@ -136,7 +135,7 @@ export async function decideSlot(req: HttpRequest): Promise<HttpResponseInit> {
     // admins to cancel courts the club still needs (review C2, reproduction B).
     //
     // Checked inside the transition, not before mutateSlot: that is the slot as
-    // freshly read under the If-Match that will write it back, so the status
+    // freshly read under the row lock that is held until it is written back, so the status
     // cannot change between the check and the release.
     const result = await mutateSlot(
       req.params.id ?? '',
@@ -152,5 +151,5 @@ export async function decideSlot(req: HttpRequest): Promise<HttpResponseInit> {
   }
 }
 
-app.http('rosterAction', { methods: ['POST'], route: 'manage/slots/{id}/roster/actions', authLevel: 'anonymous', handler: rosterAction });
-app.http('decideSlot', { methods: ['POST'], route: 'manage/slots/{id}/decide', authLevel: 'anonymous', handler: decideSlot });
+route('POST', 'manage/slots/:id/roster/actions', rosterAction);
+route('POST', 'manage/slots/:id/decide', decideSlot);

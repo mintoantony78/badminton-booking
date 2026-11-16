@@ -3,7 +3,7 @@ import { readdirSync, readFileSync, mkdirSync, writeFileSync, rmSync } from 'nod
 import { join } from 'node:path';
 
 const DOMAIN_DIR = join(process.cwd(), 'src', 'domain');
-const BANNED = ['../infra', '../routes', '../services', '@azure/'];
+const BANNED = ['../infra', '../routes', '../services', 'mysql2', 'express'];
 
 /** Recursively lists every .ts file under dir, including nested subdirectories. */
 function listTsFiles(dir: string): string[] {
@@ -31,7 +31,7 @@ function scanForOffenders(dir: string): string[] {
 }
 
 describe('domain purity', () => {
-  it('never imports infrastructure, routes or Azure packages, in any subdirectory', () => {
+  it('never imports infrastructure, routes, the database driver or the web framework, in any subdirectory', () => {
     expect(scanForOffenders(DOMAIN_DIR)).toEqual([]);
   });
 
@@ -39,9 +39,9 @@ describe('domain purity', () => {
     const nestedDir = join(DOMAIN_DIR, '__purity_test_tmp__');
     const nestedFile = join(nestedDir, 'offender.ts');
     mkdirSync(nestedDir, { recursive: true });
-    writeFileSync(nestedFile, "import { CosmosClient } from '@azure/cosmos';\n", 'utf8');
+    writeFileSync(nestedFile, "import mysql from 'mysql2/promise';\n", 'utf8');
     try {
-      expect(scanForOffenders(DOMAIN_DIR)).toContain(`${nestedFile} imports @azure/`);
+      expect(scanForOffenders(DOMAIN_DIR)).toContain(`${nestedFile} imports mysql2`);
     } finally {
       rmSync(nestedDir, { recursive: true, force: true });
     }

@@ -1,4 +1,6 @@
-import { containers, readSlot, withEtagRetry, writeSlot } from '../infra/cosmos.js';
+import { transaction } from '../infra/db.js';
+import { readSlot, writeSlot } from '../infra/slots.js';
+import { loadPlayers } from '../infra/players.js';
 import { queueEmail } from '../infra/email.js';
 import type { TemplateId } from '../emails/templates.js';
 import {
@@ -16,15 +18,7 @@ export interface QueuedEmail {
 }
 export interface Effects { emails: QueuedEmail[] }
 
-export async function loadPlayers(ids: string[]): Promise<Map<string, PlayerDoc>> {
-  const unique = [...new Set(ids)];
-  if (unique.length === 0) return new Map();
-  const { resources } = await containers.players.items.query<PlayerDoc>({
-    query: 'SELECT * FROM c WHERE ARRAY_CONTAINS(@ids, c.id)',
-    parameters: [{ name: '@ids', value: unique }],
-  }).fetchAll();
-  return new Map(resources.map((p) => [p.id, p]));
-}
+export { loadPlayers };
 
 /** Unranked players sort last; the admin sets a rank at approval so this is a safety net. */
 export function rankLookup(players: Map<string, PlayerDoc>): RankOf {
@@ -144,66 +138,42 @@ export function effectsFor(
 }
 
 /**
- * Read the slot, apply a pure transition, reconcile, write under If-Match, and only
- * then queue the resulting emails. State commits first, always: a Brevo outage must
- * never roll a booking back.
+ * Lock the slot row, apply a pure transition, reconcile, write it back and
+ * queue the resulting emails — all in one transaction, so a concurrent
+ * booking waits for this one rather than overwriting it, and the emails exist
+ * if and only if the change they describe does.
+ *
+ * `extraPlayerIds` names players not yet on the slot whose rank the
+ * allocator needs — the person booking, above all. Without it a newcomer
+ * would be ranked last for the reconcile of their own booking.
  */
 export async function mutateSlot(
   slotId: string,
   transition: (slot: SlotDoc, rankOf: RankOf, now: Date) => { slot: SlotDoc } | { error: string },
   options: ReconcileOptions = {},
   now: Date = new Date(),
+  extraPlayerIds: string[] = [],
 ): Promise<{ slot: SlotDoc } | { error: string }> {
-  let before: SlotDoc | undefined;
-  let reconciled: ReconcileResult | null = null;
-  // Replaced on every read below; the fallback here is never actually used to
-  // rank anyone — it only satisfies the type before the first read completes.
-  let rankOf: RankOf = () => Number.MAX_SAFE_INTEGER;
+  return transaction(async (conn) => {
+    const before = await readSlot(slotId, conn, true);
+    if (!before) return { error: 'slot not found' };
 
-  const written = await withEtagRetry<SlotDoc>(
-    async () => {
-      const doc = await readSlot(slotId);
-      if (!doc) return null;
-      // Players — and so rankOf — are loaded fresh from THIS read, on every
-      // attempt including retries. A rankOf built once outside the loop would
-      // go stale the moment a booking lands between reads: exactly the
-      // concurrency withEtagRetry exists to survive, and exactly what let
-      // reconcile promote the wrong player by best rank fit (spec D4).
-      const players = await loadPlayers(doc.bookings.map((b) => b.playerId));
-      rankOf = rankLookup(players);
-      return { doc };
-    },
-    (doc) => {
-      before = doc;
-      const applied = transition(doc, rankOf, now);
-      if ('error' in applied) return applied;
-      reconciled = reconcile(applied.slot, rankOf, now, options);
-      return reconciled.slot;
-    },
-    (doc, etag) => writeSlot(doc, etag),
-  );
+    // Loaded inside the lock, so no booking can land between reading the
+    // ranks and allocating by them (spec D4).
+    const players = await loadPlayers([...before.bookings.map((b) => b.playerId), ...extraPlayerIds], conn);
+    const rankOf = rankLookup(players);
 
-  if ('error' in written) {
-    // withEtagRetry itself only ever reports this one message for a missing
-    // document; translate it back to the message routes already expect.
-    return written.error === 'not found' ? { error: 'slot not found' } : written;
-  }
-  if (reconciled === null) {
-    // Unreachable by construction: `written` only succeeds once the mutate
-    // callback above has run and returned a non-error slot, and that same
-    // call always assigns `reconciled` first. Kept only to narrow the type
-    // of `written.doc` for the return below.
-    return { slot: written.doc };
-  }
+    const applied = transition(before, rankOf, now);
+    if ('error' in applied) return applied;
+    const reconciled: ReconcileResult = reconcile(applied.slot, rankOf, now, options);
+    await writeSlot(reconciled.slot, conn);
 
-  const withNewcomers = await loadPlayers(written.doc.bookings.map((b) => b.playerId));
-  // `before` is guaranteed assigned for the same reason `reconciled` is above.
-  const { emails } = effectsFor(before!, reconciled, withNewcomers, await adminEmails());
-  for (const mail of emails) {
-    await queueEmail(mail.to, mail.template, mail.payload);
-  }
-
-  return { slot: written.doc };
+    const { emails } = effectsFor(before, reconciled, players, await adminEmails());
+    for (const mail of emails) {
+      await queueEmail(mail.to, mail.template, mail.payload, conn);
+    }
+    return { slot: reconciled.slot };
+  });
 }
 
 /**
@@ -224,7 +194,7 @@ export async function bookSlot(
     if ('error' in applied) return applied;
     outcome = applied.status;
     return { slot: applied.slot };
-  }, {}, now);
+  }, {}, now, [player.id]);
 
   if ('error' in result) return result;
 

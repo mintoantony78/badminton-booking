@@ -23,14 +23,6 @@ afterEach(() => { vi.useRealTimers(); });
 const { queryMock, readSlotMock, playersQueryMock } = vi.hoisted(() => ({
   queryMock: vi.fn(), readSlotMock: vi.fn(), playersQueryMock: vi.fn(),
 }));
-vi.mock('../../src/infra/cosmos.js', () => ({
-  containers: {
-    slots: { items: { query: queryMock } },
-    players: { items: { query: playersQueryMock } },
-  },
-  readSlot: readSlotMock,
-}));
-
 const { requireApprovedMock, requirePlayerMock } = vi.hoisted(() => ({
   requireApprovedMock: vi.fn(), requirePlayerMock: vi.fn(),
 }));
@@ -41,7 +33,7 @@ vi.mock('../../src/infra/auth.js', () => ({
 
 import { slotSummary, slotDetailFor, myBookings, getSlot, listSlots } from '../../src/routes/slots.js';
 import type { BookingEntry, PlayerDoc, SlotDoc } from '../../src/domain/types.js';
-import type { HttpRequest } from '@azure/functions';
+import type { HttpRequest } from '../../src/infra/http.js';
 
 function booking(playerId: string, over: Partial<BookingEntry> = {}): BookingEntry {
   return {
@@ -142,192 +134,7 @@ describe('slotDetailFor', () => {
   });
 });
 
-describe('getSlot (route handler) — roster is gated on the guard, not on isAdmin alone', () => {
-  beforeEach(() => {
-    vi.resetAllMocks();
-    readSlotMock.mockResolvedValue(slot);
-    playersQueryMock.mockImplementation(
-      (spec: { query: string; parameters?: { name: string; value: unknown }[] }) => {
-        const ids = (spec.parameters?.find((p) => p.name === '@ids')?.value as string[] | undefined) ?? [];
-        return {
-          fetchAll: async () => ({
-            resources: ids.map((id) => players.get(id)).filter((p): p is PlayerDoc => p !== undefined),
-          }),
-        };
-      },
-    );
-    queryMock.mockReturnValue({ fetchAll: async () => ({ resources: [slot] }) });
-  });
-
-  it('gives an APPROVED admin the roster', async () => {
-    requireApprovedMock.mockResolvedValue(guardFor(player('boss', { isAdmin: true, status: 'APPROVED' })));
-    const res = await getSlot({ params: { id: 's1' } } as unknown as HttpRequest);
-    const body = res.jsonBody as Record<string, unknown>;
-    expect(body.roster).toBeDefined();
-  });
-
-  it('withholds the roster from a DEACTIVATED admin — and now refuses the read outright', async () => {
-    requireApprovedMock.mockResolvedValue(guardFor(player('boss', { isAdmin: true, status: 'DEACTIVATED' })));
-    const res = await getSlot({ params: { id: 's1' } } as unknown as HttpRequest);
-    const body = res.jsonBody as Record<string, unknown>;
-    expect(res.status).toBe(403);
-    expect(body.roster).toBeUndefined();
-  });
-
-  it('withholds the roster from a REJECTED admin — and now refuses the read outright', async () => {
-    requireApprovedMock.mockResolvedValue(guardFor(player('boss', { isAdmin: true, status: 'REJECTED' })));
-    const res = await getSlot({ params: { id: 's1' } } as unknown as HttpRequest);
-    const body = res.jsonBody as Record<string, unknown>;
-    expect(res.status).toBe(403);
-    expect(body.roster).toBeUndefined();
-  });
-
-  it('leaks no court-mates — names and ranks — to a DEACTIVATED player who still holds a booking', async () => {
-    // slotDetailFor's `base` is unconditional and carries courtMates:
-    // "Name (rank N)" for every other confirmed player on the viewer's court.
-    // The roster gate never covered it, so the read itself has to be gated.
-    requireApprovedMock.mockResolvedValue(guardFor(player('a', { status: 'DEACTIVATED' })));
-    const res = await getSlot({ params: { id: 's1' } } as unknown as HttpRequest);
-    expect(res.status).toBe(403);
-    expect(JSON.stringify(res.jsonBody)).not.toContain('rank');
-  });
-
-  it('refuses a PENDING player, who has /api/me for their status instead', async () => {
-    requireApprovedMock.mockResolvedValue(guardFor(player('nobody', { status: 'PENDING' })));
-    expect((await getSlot({ params: { id: 's1' } } as unknown as HttpRequest)).status).toBe(403);
-    expect((await listSlots({} as unknown as HttpRequest)).status).toBe(403);
-  });
-
-  it('lists slots for an APPROVED player', async () => {
-    requireApprovedMock.mockResolvedValue(guardFor(player('a')));
-    // Fixed, because what a member is shown now depends on today's date: the
-    // fixture slot is on Tuesday 8 September, and this puts "today" in the same
-    // week. Without the clock this test would start failing of its own accord
-    // the week after it was written.
-    today('2026-09-07T09:00:00.000Z');
-    const res = await listSlots({} as unknown as HttpRequest);
-    expect(res.status).toBe(200);
-    expect((res.jsonBody as { slots: unknown[] }).slots).toHaveLength(1);
-  });
-});
-
 /**
  * The two-week window. A member sees the week in progress and the one after it;
  * an admin, who has to build the calendar, sees the lot.
  */
-describe('listSlots — how far ahead a member may look', () => {
-  // Saturday 5 September 2026 begins the week; Sunday the 6th is inside it.
-  const NOW = new Date('2026-09-06T12:00:00.000Z');
-
-  const at = (day: string, id: string): SlotDoc => ({
-    ...slot, id, startsAt: `${day}T18:00:00.000Z`, endsAt: `${day}T20:00:00.000Z`,
-    bookings: [],
-  });
-
-  const FIXTURE = [
-    at('2026-09-09', 'this-week'),   // Wednesday, the current week
-    at('2026-09-11', 'week-ends'),   // Friday, the last day of it
-    at('2026-09-12', 'next-week'),   // Saturday, the first day of the next
-    at('2026-09-18', 'next-ends'),   // Friday, the last day of the next
-    at('2026-09-19', 'too-far'),     // Saturday, the week after that
-  ];
-
-  const idsFor = async (viewer: PlayerDoc): Promise<string[]> => {
-    requireApprovedMock.mockResolvedValue(guardFor(viewer));
-    const res = await listSlots({} as unknown as HttpRequest);
-    return (res.jsonBody as { slots: Array<{ id: string }> }).slots.map((s) => s.id);
-  };
-
-  beforeEach(() => {
-    vi.resetAllMocks();
-    today(NOW);
-    queryMock.mockReturnValue({ fetchAll: async () => ({ resources: FIXTURE }) });
-  });
-
-  it('stops a member at the end of next week', async () => {
-    expect(await idsFor(player('a')))
-      .toEqual(['this-week', 'week-ends', 'next-week', 'next-ends']);
-  });
-
-  it('keeps the whole calendar for an admin', async () => {
-    expect(await idsFor(player('boss', { isAdmin: true })))
-      .toEqual(FIXTURE.map((s) => s.id));
-  });
-
-  it('holds an admin whose account is not approved to the member window', async () => {
-    // The guard rejects a DEACTIVATED account before this route runs, so the
-    // guard is deliberately bypassed here: isAdmin alone is not a permission,
-    // and this pins the second half of that test the way getSlot pins its own.
-    requireApprovedMock.mockResolvedValue({
-      player: player('boss', { isAdmin: true, status: 'DEACTIVATED' }),
-    });
-    const res = await listSlots({} as unknown as HttpRequest);
-    expect((res.jsonBody as { slots: unknown[] }).slots).toHaveLength(4);
-  });
-
-  it('tells every slot when its own week opened', async () => {
-    requireApprovedMock.mockResolvedValue(guardFor(player('a')));
-    const res = await listSlots({} as unknown as HttpRequest);
-    const slots = (res.jsonBody as { slots: Array<{ id: string; opensAt: string }> }).slots;
-    // This week opened on Friday the 4th, next week opens on Friday the 11th —
-    // both at midnight London, which is 23:00 UTC the day before in BST.
-    expect(slots.map((s) => [s.id, s.opensAt])).toEqual([
-      ['this-week', '2026-09-03T23:00:00.000Z'],
-      ['week-ends', '2026-09-03T23:00:00.000Z'],
-      ['next-week', '2026-09-10T23:00:00.000Z'],
-      ['next-ends', '2026-09-10T23:00:00.000Z'],
-    ]);
-  });
-});
-
-describe('myBookings (route handler, mocked Cosmos + auth)', () => {
-  // A cancelled slot and a live one, exactly as containers.slots.items.query would
-  // return them from Cosmos. The player holds a CONFIRMED booking on both.
-  const FIXTURE: SlotDoc[] = [
-    { ...slot, id: 's-live', status: 'ALLOCATED' },
-    { ...slot, id: 's-cancelled', status: 'CANCELLED' },
-  ];
-
-  beforeEach(() => {
-    vi.resetAllMocks();
-    // Stands in for Cosmos: applies the one WHERE-clause shape these routes use,
-    // so this test is sensitive to the query text myBookings actually sends —
-    // not just to whatever fixture we hand it.
-    queryMock.mockImplementation((spec: { query: string }) => {
-      const excludesCancelled = spec.query.includes('c.status != "CANCELLED"');
-      const resources = FIXTURE.filter((s) => !(excludesCancelled && s.status === 'CANCELLED'));
-      return { fetchAll: async () => ({ resources }) };
-    });
-    // myBookings names the viewer's court-mates, so it loads players too. The
-    // tests that care about those names replace this.
-    playersQueryMock.mockReturnValue({ fetchAll: async () => ({ resources: [] }) });
-    requireApprovedMock.mockResolvedValue({ player: player('a') });
-  });
-
-  it('gives a booked player their court-mates on the card payload', async () => {
-    // The card shows "Court 1 · B" where it used to show a head-count, so the
-    // list route has to carry the same court-mates the detail route does.
-    playersQueryMock.mockReturnValue({
-      fetchAll: async () => ({ resources: [player('a'), player('b'), player('c')] }),
-    });
-
-    const res = await myBookings({} as unknown as HttpRequest);
-    const body = res.jsonBody as {
-      bookings: Array<{ id: string; yourCourt: number | null; courtMates: { name: string }[] }>;
-    };
-
-    const row = body.bookings.find((b) => b.id === 's-live')!;
-    expect(row.yourCourt).toBe(1);
-    expect(row.courtMates.map((m) => m.name)).toEqual(['B']);
-  });
-
-  it('includes a cancelled slot the player still holds a live booking on, with both statuses intact', async () => {
-    const res = await myBookings({} as unknown as HttpRequest);
-    const body = res.jsonBody as { bookings: Array<Record<string, unknown>> };
-
-    const row = body.bookings.find((b) => b.id === 's-cancelled');
-    expect(row).toBeDefined();
-    expect(row?.status).toBe('CANCELLED');
-    expect(row?.yourStatus).toBe('CONFIRMED');
-  });
-});

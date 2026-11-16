@@ -1,6 +1,5 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
 import { requireCronSecret } from '../infra/auth.js';
-import { json } from '../infra/http.js';
+import { json, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
 import { runTick } from '../services/tickService.js';
 
 export async function tick(req: HttpRequest): Promise<HttpResponseInit> {
@@ -9,4 +8,4 @@ export async function tick(req: HttpRequest): Promise<HttpResponseInit> {
   return json(200, await runTick());
 }
 
-app.http('cronTick', { methods: ['POST'], route: 'cron/tick', authLevel: 'anonymous', handler: tick });
+route('POST', 'cron/tick', tick);

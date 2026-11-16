@@ -1,6 +1,5 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
 import { registerPlayer } from '../services/playerService.js';
-import { json, problem } from '../infra/http.js';
+import { json, problem, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
 
 export async function register(req: HttpRequest): Promise<HttpResponseInit> {
   const body = (await req.json().catch(() => null)) as
@@ -19,4 +18,4 @@ export async function register(req: HttpRequest): Promise<HttpResponseInit> {
   return json(201, { status: result.player.status });
 }
 
-app.http('register', { methods: ['POST'], route: 'register', authLevel: 'anonymous', handler: register });
+route('POST', 'register', register);

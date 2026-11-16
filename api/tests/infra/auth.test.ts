@@ -2,8 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { PlayerDoc } from '../../src/domain/types.js';
 
 const read = vi.fn();
-vi.mock('../../src/infra/cosmos.js', () => ({
-  containers: { players: { item: () => ({ read }) } },
+vi.mock('../../src/infra/players.js', () => ({
+  getPlayer: async () => ((await read()) as { resource?: unknown } | undefined)?.resource ?? null,
 }));
 
 import { requirePlayer, requireApproved, requireAdmin, requireCronSecret } from '../../src/infra/auth.js';

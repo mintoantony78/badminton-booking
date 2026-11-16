@@ -1,5 +1,5 @@
 /**
- * Create or update a player account directly in Cosmos DB, bypassing the
+ * Create or update a player account directly in MySQL, bypassing the
  * HTTP API (no admin session or email round-trip needed) — for ops use
  * against a deployed environment via the manage-account skill.
  *
@@ -12,8 +12,9 @@
  * player without needing to restate their rank/category.
  */
 import { randomUUID } from 'node:crypto';
-import { containers } from '../src/infra/cosmos.js';
-import type { PlayerDoc, CategoryDoc, EmailIndexDoc, PlayerStatus } from '../src/domain/types.js';
+import { closeDb, select } from '../src/infra/db.js';
+import { getPlayerByEmail, insertPlayer, savePlayer } from '../src/infra/players.js';
+import type { PlayerDoc, PlayerStatus } from '../src/domain/types.js';
 
 const STATUSES: PlayerStatus[] = ['PENDING', 'APPROVED', 'REJECTED', 'DEACTIVATED'];
 
@@ -46,11 +47,9 @@ if (opts.status !== undefined && !STATUSES.includes(opts.status as PlayerStatus)
 
 let categoryId: string | undefined;
 if (opts.category !== undefined) {
-  const { resources } = await containers.categories.items.query<CategoryDoc>({
-    query: 'SELECT * FROM c WHERE LOWER(c.name) = @n',
-    parameters: [{ name: '@n', value: opts.category.toLowerCase() }],
-  }).fetchAll();
-  const match = resources[0];
+  const [match] = await select<{ id: string }>(
+    'SELECT id FROM categories WHERE LOWER(name) = ?', [opts.category.toLowerCase()],
+  );
   if (!match) fail(`no category named "${opts.category}"`);
   categoryId = match.id;
 }
@@ -60,10 +59,7 @@ if (rank !== undefined && (!Number.isInteger(rank) || rank < 1)) {
   fail('--rank must be a whole number of 1 or more');
 }
 
-const { resource: index } = await containers.emailIndex.item(email, email).read<EmailIndexDoc>();
-const existing = index
-  ? (await containers.players.item(index.playerId, index.playerId).read<PlayerDoc>()).resource ?? null
-  : null;
+const existing = await getPlayerByEmail(email);
 
 if (existing) {
   const updated: PlayerDoc = {
@@ -75,7 +71,7 @@ if (existing) {
     ...(opts.role !== undefined ? { isAdmin: opts.role === 'admin' } : {}),
     ...(opts.status !== undefined ? { status: opts.status as PlayerStatus } : {}),
   };
-  await containers.players.item(updated.id, updated.id).replace(updated);
+  await savePlayer(updated);
   console.log(
     `updated: ${updated.email} (role=${updated.isAdmin ? 'admin' : 'player'}, `
     + `status=${updated.status}, rank=${updated.rank}, categoryId=${updated.categoryId})`,
@@ -103,10 +99,11 @@ if (existing) {
     approvedBy: 'manage-account-script',
   };
 
-  await containers.emailIndex.items.create<EmailIndexDoc>({ id: email, email, playerId, claimedAt: now });
-  await containers.players.items.create(player);
+  await insertPlayer(player);
   console.log(
     `created: ${player.email} (role=${role}, status=${player.status}, `
     + `rank=${player.rank}, categoryId=${player.categoryId})`,
   );
 }
+
+await closeDb();

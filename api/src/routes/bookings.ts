@@ -1,8 +1,7 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
 import { requireApproved } from '../infra/auth.js';
-import { json, problem } from '../infra/http.js';
+import { json, problem, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
 import { bookSlot, withdrawFromSlot } from '../services/slotService.js';
-import { ConflictExhausted } from '../infra/cosmos.js';
+import { ConflictExhausted } from '../infra/db.js';
 
 export async function book(req: HttpRequest): Promise<HttpResponseInit> {
   const auth = await requireApproved(req);
@@ -34,5 +33,5 @@ export async function withdraw(req: HttpRequest): Promise<HttpResponseInit> {
   }
 }
 
-app.http('bookSlot', { methods: ['POST'], route: 'slots/{id}/book', authLevel: 'anonymous', handler: book });
-app.http('withdrawBooking', { methods: ['DELETE'], route: 'slots/{id}/booking', authLevel: 'anonymous', handler: withdraw });
+route('POST', 'slots/:id/book', book);
+route('DELETE', 'slots/:id/booking', withdraw);

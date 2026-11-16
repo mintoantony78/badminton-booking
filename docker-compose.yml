@@ -1,13 +1,22 @@
 services:
-  cosmos:
-    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview
-    container_name: badminton-cosmos
+  mysql:
+    image: mysql:8.4
+    container_name: badminton-mysql
     environment:
-      PROTOCOL: http
+      MYSQL_ROOT_PASSWORD: local-root-password
+      MYSQL_DATABASE: badminton
+      MYSQL_USER: badminton
+      MYSQL_PASSWORD: local-dev-password
     ports:
-      - "8081:8081"
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./api/db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD", "curl", "-sf", "http://localhost:8080/ready"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ulocal", "--silent"]
       interval: 5s
       timeout: 3s
       retries: 30
+
+volumes:
+  mysql-data:

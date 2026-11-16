@@ -1,27 +1,23 @@
-import { containers, readSlot, withEtagRetry, writeSlot } from '../infra/cosmos.js';
+import { toSqlTime, transaction } from '../infra/db.js';
+import { findSlots, readSlot, writeSlot } from '../infra/slots.js';
 import { dispatchOutbox, queueEmail } from '../infra/email.js';
 import { cutoffAt } from '../domain/rules.js';
 import { isLive } from '../domain/booking.js';
 import { mutateSlot, loadPlayers } from './slotService.js';
-import { adminEmails } from './playerService.js';
+import { adminEmails, sweepExpiredAuth } from './playerService.js';
 import type { SlotDoc } from '../domain/types.js';
 
 /** OPEN slots whose cutoff has passed but which have not been allocated yet. */
 export async function dueForCutoff(now: Date): Promise<SlotDoc[]> {
-  const { resources } = await containers.slots.items.query<SlotDoc>({
-    query: 'SELECT * FROM c WHERE c.status = "OPEN" AND c.endsAt >= @now',
-    parameters: [{ name: '@now', value: now.toISOString() }],
-  }).fetchAll();
-
-  return resources.filter((slot) => now.getTime() >= new Date(cutoffAt(slot)).getTime());
+  const open = await findSlots("s.status = 'OPEN' AND s.ends_at >= ?", [toSqlTime(now.toISOString())]);
+  return open.filter((slot) => now.getTime() >= new Date(cutoffAt(slot)).getTime());
 }
 
 export async function finishedSlots(now: Date): Promise<SlotDoc[]> {
-  const { resources } = await containers.slots.items.query<SlotDoc>({
-    query: 'SELECT * FROM c WHERE c.endsAt < @now AND c.status NOT IN ("COMPLETED", "CANCELLED")',
-    parameters: [{ name: '@now', value: now.toISOString() }],
-  }).fetchAll();
-  return resources;
+  return findSlots(
+    "s.ends_at < ? AND s.status NOT IN ('COMPLETED', 'CANCELLED')",
+    [toSqlTime(now.toISOString())],
+  );
 }
 
 /**
@@ -33,43 +29,28 @@ export function terminalStatusFor(slot: SlotDoc): 'COMPLETED' | 'CANCELLED' {
 }
 
 /**
- * Close one finished slot under If-Match, deciding its terminal status from a
- * FRESH read rather than the (possibly stale) row `finishedSlots` returned —
- * an admin may have edited it, or a concurrent/replayed tick may already have
+ * Close one finished slot, deciding its terminal status from a FRESH, locked
+ * read rather than the (possibly stale) row `finishedSlots` returned — an
+ * admin may have edited it, or a concurrent/replayed tick may already have
  * closed it, between that query and this write.
  *
- * If the fresh doc is already COMPLETED or CANCELLED, this is a no-op: no
+ * If the fresh row is already COMPLETED or CANCELLED, this is a no-op: no
  * write, no email. That's what makes a duplicated or overlapping tick run
  * harmless rather than merely idempotent-in-theory.
  */
 async function closeSlot(
   slotId: string,
 ): Promise<{ slot: SlotDoc; status: 'COMPLETED' | 'CANCELLED' } | { error: string }> {
-  let closedStatus: 'COMPLETED' | 'CANCELLED' | null = null;
+  return transaction(async (conn) => {
+    const doc = await readSlot(slotId, conn, true);
+    if (!doc) return { error: 'slot not found' };
+    if (doc.status === 'COMPLETED' || doc.status === 'CANCELLED') return { error: 'already closed' };
 
-  const written = await withEtagRetry<SlotDoc>(
-    async () => {
-      const doc = await readSlot(slotId);
-      return doc ? { doc } : null;
-    },
-    (doc) => {
-      if (doc.status === 'COMPLETED' || doc.status === 'CANCELLED') {
-        return { error: 'already closed' };
-      }
-      const status = terminalStatusFor(doc);
-      closedStatus = status;
-      return { ...doc, status };
-    },
-    (doc, etag) => writeSlot(doc, etag),
-  );
-
-  if ('error' in written) {
-    return written.error === 'not found' ? { error: 'slot not found' } : written;
-  }
-  // closedStatus is always assigned by the same mutate call that produced a
-  // non-error `written`, so this is never actually null — kept only to
-  // narrow the type below.
-  return { slot: written.doc, status: closedStatus ?? terminalStatusFor(written.doc) };
+    const status = terminalStatusFor(doc);
+    const slot = { ...doc, status };
+    await writeSlot(slot, conn);
+    return { slot, status };
+  });
 }
 
 export async function runTick(now: Date = new Date()): Promise<{
@@ -134,6 +115,10 @@ export async function runTick(now: Date = new Date()): Promise<{
   //    regardless of any per-slot errors above, so nothing already committed
   //    is stranded in the outbox.
   const { sent, failed } = await dispatchOutbox();
+
+  // 4. Housekeeping: expired sign-in tokens and rate-limit buckets. Cosmos
+  //    did this with a TTL; MySQL needs telling.
+  await sweepExpiredAuth(now);
 
   return { finalised, completed, cancelled, sent, failed, slotErrors };
 }

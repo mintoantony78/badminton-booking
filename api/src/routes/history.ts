@@ -1,7 +1,7 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
-import { containers } from '../infra/cosmos.js';
+import { toSqlTime } from '../infra/db.js';
+import { findSlots } from '../infra/slots.js';
 import { requireAdmin, requireApproved } from '../infra/auth.js';
-import { json, problem } from '../infra/http.js';
+import { json, problem, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
 import { outcomeOf, type HistoryOutcome } from '../domain/history.js';
 import { loadPlayers } from '../services/slotService.js';
 import type { BookingEntry, SlotDoc } from '../domain/types.js';
@@ -128,15 +128,11 @@ export function defaultPlayerRange(now: Date): DateRange {
  * of what happened.
  */
 async function pastSlotsIn(range: DateRange): Promise<SlotDoc[]> {
-  const { resources } = await containers.slots.items.query<SlotDoc>({
-    query: 'SELECT * FROM c WHERE c.endsAt < @now AND c.startsAt >= @from AND c.startsAt <= @to ORDER BY c.startsAt DESC',
-    parameters: [
-      { name: '@now', value: new Date().toISOString() },
-      { name: '@from', value: `${range.from}T00:00:00.000Z` },
-      { name: '@to', value: `${range.to}T23:59:59.999Z` },
-    ],
-  }).fetchAll();
-  return resources;
+  return findSlots(
+    's.ends_at < ? AND s.starts_at >= ? AND s.starts_at <= ?',
+    [toSqlTime(new Date().toISOString()), `${range.from} 00:00:00.000`, `${range.to} 23:59:59.999`],
+    's.starts_at DESC',
+  );
 }
 
 /**
@@ -232,5 +228,5 @@ export async function clubHistory(req: HttpRequest): Promise<HttpResponseInit> {
 
 // `manage/`, not `admin/`: the Functions host reserves the admin prefix and
 // refuses to register any route beneath it.
-app.http('myHistory', { methods: ['GET'], route: 'me/history', authLevel: 'anonymous', handler: myHistory });
-app.http('clubHistory', { methods: ['GET'], route: 'manage/history', authLevel: 'anonymous', handler: clubHistory });
+route('GET', 'me/history', myHistory);
+route('GET', 'manage/history', clubHistory);

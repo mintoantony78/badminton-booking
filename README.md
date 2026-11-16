@@ -1,122 +1,83 @@
-# Badminton Court Booking
-
-Design: `docs/superpowers/specs/2026-09-04-badminton-booking-design.md`
+# Badminton Court Booking (MySQL)
 
 A booking system for a single badminton club: approved players book time
 slots, the API groups confirmed players across courts by rank as soon as
 there are enough of them to fill one court, and everyone gets emailed their
-court when bookings close. See the design doc above for the full domain model
-and decisions.
+court when bookings close.
+
+This is a port of
+[badminton-court-booking](https://github.com/mintoaa77-Cool/badminton-court-booking)
+from Azure Functions + Cosmos DB to **Node.js (Express) + MySQL**. The
+original repository is unchanged. The domain logic (allocation, booking,
+billing, history) and the web app are carried over as they were; the
+first commit in this repository is the untouched original, so
+`git diff HEAD~1` shows everything the port changed.
+
+Design: `docs/superpowers/specs/2026-09-04-badminton-booking-design.md`
+(written for the Cosmos version — the behaviour it specifies still holds;
+the storage sections are superseded by `api/db/schema.sql`).
 
 ## Repository layout
 
 ```
-/api    Azure Functions (Node 20) — the whole HTTP API. Complete.
-/web    The SPA: plain HTML, CSS and ES modules, no framework and no build
-        step beyond copying the folder to web/dist.
-  staticwebapp.config.json   Azure Static Web Apps routing/headers config.
-        It lives inside web/ because that is the deployed artifact folder
-        (deploy.yml uploads app_location: 'web', output_location: 'dist')
-        and SWA reads the file from there, not from the repository root.
-        The SPA uses pushState routing, so without its navigationFallback
-        every deep link and every refresh returns SWA's stock 404.
+/api                 Node 20 + TypeScript + Express — the whole HTTP API,
+                     and the server that also serves /web.
+  src/domain/        Pure business rules. No I/O; a test enforces it.
+  src/infra/         MySQL access (db.ts, players.ts, slots.ts, …), auth,
+                     email outbox, the route table (http.ts).
+  src/services/      Booking, billing, player and cutoff-tick workflows.
+  src/routes/        One module per area; each registers its routes.
+  src/server.ts      Express app: /api/* plus the SPA with history fallback.
+  src/main.ts        Starts the server (and optionally the hourly tick).
+  db/schema.sql      The whole MySQL schema (idempotent).
+  scripts/           migrate, seed, manage-account.
+/web                 The SPA: plain HTML, CSS and ES modules, no framework
+                     and no build step. Unchanged from the original.
+Dockerfile           One image for API + web app.
+docker-compose.yml   Local MySQL 8.4.
 .github/workflows/
-  deploy.yml   CI (test) on every push/PR, deploy only on manual dispatch.
-  cutoff.yml   Hourly poke of the cutoff endpoint — currently disabled.
+  ci.yml       Type-check, unit tests, and integration tests against MySQL.
+  cutoff.yml   Manual (or, once enabled, hourly) poke of the cutoff endpoint.
 ```
 
-## Status: not deployed yet
+### How the storage maps
 
-This repo is **not currently deployed to Azure**. Automatic deployment on
-push to `main` is intentionally disabled — see `.github/workflows/deploy.yml`
-for the reasoning and how to turn it back on once the setup below is done.
-Until then:
+| Cosmos (original) | MySQL (this repo) |
+|---|---|
+| `players` + `emailIndex` containers and a claim/takeover protocol | `players` table with a `UNIQUE` email — a duplicate registration simply fails its INSERT |
+| Slot document with an embedded `bookings` array | `slots` + `bookings` tables (`seq` keeps booking order); read and written together as one aggregate |
+| `If-Match` etag + retry on every slot write | `SELECT … FOR UPDATE` inside a transaction; deadlocks retried, then 409 |
+| `authTokens` with TTL | `auth_tokens` + `login_rate_limits`, swept by the cutoff tick |
+| `settings` document of rate periods | `rate_periods` table, serialised by locking the `settings` row |
+| `accountLines`, `outbox`, `categories`, `venues` | tables of the same names |
 
-- Pushing to `main` (or opening a PR against it) runs the `test` job only
-  (`tsc --noEmit` + `npm test` in `api/`). It does **not** deploy anything.
-- Deploying requires manually running the `Deploy` workflow
-  (Actions tab → "Deploy" → "Run workflow", or `gh workflow run deploy.yml`).
-- The hourly cutoff tick (`cutoff.yml`) has its `schedule:` trigger commented
-  out, so it will not run automatically until re-enabled (see that file).
+Emails produced by a slot change are now written to the outbox **in the same
+transaction** as the change, so they exist if and only if it committed.
 
 ## Run the demo locally
 
-This has been exercised end to end on Windows with Node v24.16.0. Node 20 is
-what CI and the eventual deployment target, but nothing below depends on
-that — it's called out only because Node 24 is *why* several of the steps
-below need a workaround. If you're on Node 20 you may not hit them.
-
 ### Prerequisites
 
-- Docker (for the Cosmos DB emulator)
-- Node 20+ (see the Node 24 note above)
-- Azure Functions Core Tools v4 — `npm i -g azure-functions-core-tools@4`
-- Azure Static Web Apps CLI — no global install needed, `npx` is used below
-
-**About Azure Functions Core Tools on Node 24**: the npm package downloads a
-prebuilt CLI zip on first run and extracts it. On this machine that
-extraction fails, and the package's own error handler then crashes instead
-of reporting it, so what you actually see is:
-
-```
-TypeError: chalk.red is not a function
-```
-
-(or, depending on exactly how the download/extract fails, a raw `ENOENT`
-trying to spawn `.../azure-functions-core-tools/bin/func`). Either way, this
-means **the CLI failed to extract**, not that the package is missing or that
-your install is broken in some deeper way. The fix is to extract it by hand:
-
-1. Find the zip URL the tool tried to download (it prints
-   `attempting to GET "https://cdn.functions.azure.com/.../Azure.Functions.Cli.win-x64....zip"`
-   before crashing) and download it yourself.
-2. Extract it to a permanent location, e.g.
-   `C:\Users\<you>\AppData\Local\func-cli`.
-3. Add that folder to your `PATH`.
-4. `npm uninstall -g azure-functions-core-tools`. This step matters: npm's
-   own global bin folder is earlier on `PATH` than wherever you just added,
-   so leaving the broken package installed means the shim there still
-   shadows the real binary and `func` keeps failing exactly as before. Once
-   it's uninstalled, `func` on `PATH` resolves to the binary you extracted.
-5. Open a **new** terminal (`PATH` changes don't apply to already-open ones)
-   and confirm with `func --version`.
+- Node 20.6+ (developed on Node 20.20)
+- Docker, for MySQL — or any MySQL 8 server you already have
 
 ### Set up once
 
 ```
-docker compose up -d cosmos
-# wait for the emulator's healthcheck — `docker ps` should show
-# badminton-cosmos as (healthy) before the next step; it takes a few seconds
+docker compose up -d mysql
+# wait until `docker ps` shows badminton-mysql as (healthy)
 
-cp api/local.settings.json.example api/local.settings.json
-cp api/.env.example api/.env
-```
-
-Both copies are needed and serve different things: `local.settings.json` is
-read by `func start` (the Functions host); `.env` is read by `provision` and
-`seed` below, which run as plain Node scripts via `--env-file` rather than
-through the host. Copying only one leaves the other half of the setup
-unconfigured.
-
-Both files you just created are gitignored, and `api/.funcignore` also keeps
-`.env` and `.local/` out of the deployment package. **Do not remove those two
-entries as leftovers.** `func azure functionapp publish` packages the working
-directory rather than the git index, so without them a publish run from a
-developer's own machine would upload the JWT secret, the cron secret, the
-Cosmos key and every unredeemed magic-link token in `api/.local/mail/` into a
-deployed function app. (`local.settings.json` is deliberately not listed —
-Core Tools already omits it.) You can check what a publish would contain
-without publishing anything: `func pack --output ../pack.zip` and inspect the
-zip.
-
-```
 cd api
+cp .env.example .env
 npm ci
-npm run provision
-npm run seed
+npm run migrate      # creates the tables (idempotent)
+npm run seed         # demo players, venue, categories, slots, one rate
 ```
 
-`provision` creates the Cosmos containers (idempotent — safe to re-run).
+Using your own MySQL instead of Docker: create an empty database, then put
+its connection details in `api/.env` — either `DATABASE_URL=mysql://user:pass@host:3306/dbname`
+or the `MYSQL_*` variables. Set `MYSQL_SSL=true` for a server that requires TLS.
+
 `seed` creates nine players (one admin, eight ordinary), three categories —
 Advanced, Intermediate and an empty Beginner — and seven slots at Riverside
 Sports Hall:
@@ -131,75 +92,42 @@ Sports Hall:
 | 6 days ago | 2 | 4 | **8** | Completed, and the source of four history outcomes: played, not promoted, withdrew and removed by admin. Dev appears twice, having withdrawn and re-booked. |
 | 13 days ago | 1 | 5 | **5** | Cancelled. Bo reads "Slot cancelled"; Dev, who withdrew first, still reads "Withdrew". |
 
-The two demo slots are **tomorrow** rather than a week out because a week does
-not open for booking until the Friday before it starts (see *The booking
-window* below): the days left in the current week are the only ones bookable
-on every weekday, and tomorrow is the one that always exists. Seed before 6pm,
-or tomorrow's 6pm slot is already inside its own 24-hour cutoff.
+Seed before 6pm, or tomorrow's 6pm slot is already inside its own 24-hour
+cutoff. Re-running `seed` on the same day resets every seeded slot (and its
+bookings), every seeded player and the rate — any changes made through the
+Admin pages to those are reverted. Re-running it on a later day adds new
+slots, because slot ids are derived from the date. It does not touch the
+outbox, so run the cutoff tick before re-seeding mid-walkthrough or the email
+counts below stop matching. For a completely clean start:
 
-Both numbers are load-bearing for the walkthrough below, and neither is
-reachable from the admin **Create slot** form — it has no *Min per court*
-field, so *Max per court* cannot go below the server's default minimum of 4,
-and `courtCount × maxPerCourt` is the only lever. That is why the walkthrough
-books the seeded slots rather than one you create.
+```
+docker compose down -v && docker compose up -d mysql
+cd api && npm run migrate && npm run seed
+```
 
-`seed` upserts whole documents, so re-running it **on the same day** resets
-all seeded slots to the capacities above and clears every booking on them —
-handy for starting the walkthrough over. It also rewrites all nine player
-documents, so any **rank, status or admin change you made through the Admin
-page's Members screen is reverted**; that is the seed doing its job, not the UI
-silently failing. Re-running it on a **different day** adds more slots
-rather than updating the existing ones, because slot ids are derived from the
-current date (see Troubleshooting).
-
-**A re-seed does not empty the outbox, and that breaks the walkthrough's
-email arithmetic.** `seed` writes to `categories`, `venues`, `players`,
-`emailIndex` and `slots` and touches neither `outbox` nor `authTokens`. So if
-you book, re-seed, and *then* run the cron tick, the tick delivers the mail
-queued for bookings that no longer exist: you get more files than the step
-says, addressed to players whose bookings the re-seed just deleted, and every
-count the walkthrough quotes (16, 11, 2, 4, 5) stops matching. If you are
-going to re-seed mid-walkthrough, run the tick **first** so the outbox is
-drained, or use the full reset at the end of Troubleshooting, which discards
-the emulator's data entirely.
-
-The seed also sets one hourly rate — £5 an hour from 1 January 2026, with
-no end — so the demo shows real dues. Re-seeding rewrites it, which undoes
-any rate changed on **Rates & fees**, just as it undoes changes to members.
-After pulling this change into an existing demo, run `npm run provision`
-once more: it adds the two new containers and leaves the rest alone.
+The seed also sets one hourly rate — £5 an hour from 1 January 2026, with no
+end — so the demo shows real dues.
 
 ### Run it
 
-Two processes, in two terminals. The Static Web Apps CLI normally spawns
-Core Tools itself, but its bundled copy refuses to run under Node 24, so
-instead we start the Functions host ourselves and point the SWA CLI at it:
-
 ```
-# terminal 1
 cd api
-npm run build
-func start --port 7071
-
-# terminal 2, from the repo root
-npx @azure/static-web-apps-cli start web --api-devserver-url http://localhost:7071
+npm run dev          # tsx, restarts on change
 ```
 
-`npm run build` before `func start` is not optional: the host loads compiled
-JS from `api/dist/`, and an unbuilt `api/` starts cleanly but registers
-**zero functions** — every request 404s in a way that looks like a routing
-bug rather than a missing build.
-
-Once both are up, open **http://localhost:4280**.
+One process serves the API under `/api` and the web app at everything else.
+Open **http://localhost:4280**. (For a production-style run: `npm run build`
+then `npm start`, which needs the environment variables set some other way —
+see *Deploying* below.)
 
 ### Signing in and reading mail
 
 There's no real email in this demo. `EMAIL_TRANSPORT=console` (set in
-`api/.env` and `local.settings.json`) makes the API print every message to
-the Functions terminal and also write it as a `.txt` file under
+`api/.env`) makes the API print every message to
+the server's terminal and also write it as a `.txt` file under
 `api/.local/mail/`. To sign in, request a magic link for one of the seeded
 addresses below, then open the newest file in `api/.local/mail/` (or read
-the Functions terminal) and follow the link inside it.
+the server's terminal) and follow the link inside it.
 
 **Only the magic sign-in link is sent immediately.** Every other
 notification — booking confirmation, slot allocation, waitlist promotion,
@@ -257,8 +185,8 @@ as each account with a magic link (see above) and use the pages that appear.
 Every step names the on-page control to use; the one place you leave the
 browser is called out explicitly, along with how to authenticate it.
 
-All admin endpoints are under `/api/manage/...` — the Functions host
-reserves the `admin` route prefix for itself, so `/api/admin/...` 404s. You
+All admin endpoints are under `/api/manage/...` (a name kept from the
+original Azure Functions host, which reserved the `admin` prefix). You
 won't type these paths yourself; they're just what the Admin page calls.
 
 Among the seeded slots, tomorrow's **6pm** and **8pm** slots demonstrate different
@@ -455,8 +383,7 @@ One admin roster action has no UI control: **`swap`** (trade two players'
 courts in one step) exists only as
 `POST /api/manage/slots/{id}/roster/actions` with
 `{"kind":"swap","playerA":"...","playerB":"..."}` — the roster page wires
-every other action but not this one, so it is exercised only by
-`api/tests/integration`. If you want to try it yourself from a terminal,
+every other action but not this one. If you want to try it yourself from a terminal,
 note that admin routes authenticate with your **session cookie** (copy the
 `session` cookie's value from your browser's dev tools), not the
 `x-cron-secret` header used above.
@@ -629,167 +556,94 @@ payments make it up whatever the rates.
 
 ### Troubleshooting
 
-- **`func: command not found`, or `chalk.red is not a function`** — see the
-  Core Tools note under Prerequisites above; the second one means the CLI
-  zip failed to extract, not that anything is missing.
-- **Port 4280 or 7071 already in use** — a previous `func start` or SWA CLI
-  process is probably still running from an earlier session; find and stop
-  it (`netstat -ano | findstr :7071`, then stop that PID) before starting a
-  fresh one.
-- **Port 8081 already in use** — something else already has the Cosmos
-  emulator's port; `docker compose up -d cosmos` will still report success,
-  but the container never becomes healthy and `provision` then fails with
-  an opaque connection error that doesn't mention a port at all. Check with
-  `netstat -ano | findstr :8081` and stop whatever's holding it (an emulator
-  from an unrelated project is the usual cause) before retrying.
-- **"Cannot reach the API" fills the page** — that card is what the SPA shows
-  when a request fails with anything other than a 401, and on this machine it
-  almost always means the Functions host has died (see the next entry).
-  Restart `func start --port 7071` and click **Retry** on the card; you do not
-  need to sign in again, because the session lives in a cookie. A 401 is
-  handled separately and still takes you to the sign-in page, so an outage is
-  never reported to you as being signed out.
-- **A sign-in link never arrives, and no new file appears in
-  `api/.local/mail/`** — you have probably used up that address's five links
-  for the current clock hour (see "Signing in and reading mail" above). The
-  bucket is keyed to the wall-clock hour, so it clears at the top of the next
-  one; until then, use a different seeded account. Re-seeding does *not* help
-  — the counters live in the `authTokens` container, which `seed` never
-  touches — but the full reset at the bottom of this list does, since the
-  emulator keeps no volume.
-- **The Functions host dies on its own after roughly a minute or two** —
-  this happens on this machine because `AzureWebJobsStorage` is intentionally
-  left unset for the demo, combined with running Core Tools on Node 24. It
-  is not a sign the demo is broken. Just re-run `func start --port 7071`;
-  nothing about your session or the seeded data is lost, since all of it
-  lives in the Cosmos emulator, not in the Functions host's memory.
-- **`provision` fails to connect** — the Cosmos emulator wasn't finished
-  starting up yet. Wait for `docker ps` to show `badminton-cosmos` as
-  `(healthy)`, then re-run.
-- **`api/.local/mail/` is empty** — either `EMAIL_TRANSPORT` isn't set to
-  `console` in `api/.env`/`local.settings.json`, or you're looking before
-  running the cron tick (see "Signing in and reading mail" above — almost
-  everything except the magic link needs it).
+- **`npm run migrate` cannot connect** — MySQL is not up yet. Wait for
+  `docker ps` to show `badminton-mysql` as `(healthy)`. If something else
+  already holds port 3306 (another MySQL, say), stop it or change the port
+  mapping in `docker-compose.yml` and `MYSQL_PORT` in `api/.env` to match.
+- **"Cannot reach the API" fills the page** — the server has stopped.
+  Restart `npm run dev` and click **Retry**; the session lives in a cookie,
+  so you stay signed in.
+- **A sign-in link never arrives** — you have probably used that address's
+  five links for the current clock hour; the sixth request is dropped in
+  silence by design. Use another seeded account or wait for the next hour.
+  Re-seeding does not reset the counter; `docker compose down -v` does.
+- **`api/.local/mail/` is empty** — check `EMAIL_TRANSPORT=console` is in
+  `api/.env`, and remember that everything except the magic link waits for
+  the cutoff tick.
 - **Signed in, but every request still says "sign in to continue"** — check
   `LOCAL_DEV=1` is set. Without it the session cookie is marked `Secure`,
-  which a browser refuses to store or send back over plain `http://localhost`.
-- **Re-seeding on a later day adds slots instead of replacing the old
-  ones** — slot ids are derived from the current UTC date
-  (`slot_<timestamp>_<venue>`), so running `npm run seed` again tomorrow
-  creates two *more* slots rather than touching yesterday's. This is
-  expected, not a bug in the seed script. To start over cleanly:
-  ```
-  docker compose down -v
-  docker compose up -d cosmos
-  # wait for healthy, then:
-  cd api && npm run provision && npm run seed
-  ```
+  which a browser will not send back over plain `http://localhost`.
 
-## Setup that cannot be automated
-
-The following has to be done by hand, once, outside of CI, before a real
-deployment:
-
-### 1. Azure resources
-
-- Create an **Azure Static Web Apps** resource (Free tier), with the GitHub
-  repo connected via the deployment token workflow (or connect it later —
-  the workflow in this repo does not require the SWA resource to create the
-  GitHub connection itself).
-- Create a **Cosmos DB** account (Free tier, 1000 RU/s / 25 GB).
-- Create a **Brevo** account (free tier, 300 emails/day) and a verified
-  sender address.
-
-### 2. Provision the Cosmos containers
-
-The API expects nine containers — `players`, `emailIndex`, `categories`,
-`venues`, `slots`, `authTokens`, `outbox`, `settings` (the hourly rates) and
-`accountLines` (items and payments, partitioned by player). `CONTAINER_SPECS` in
-`api/src/infra/cosmos.ts` is the authoritative list, including partition keys.
-Note there is no `bookings` container: a booking is a domain object stored
-inside its slot document, which is what makes a seat change a single
-etag-guarded write. Run the
-provisioning script once against the Cosmos account, with `COSMOS_ENDPOINT`
-and `COSMOS_KEY` set in the environment:
+## Tests
 
 ```
 cd api
-COSMOS_ENDPOINT=https://your-account.documents.azure.com:443/ \
-COSMOS_KEY=your-primary-key \
-npx tsx scripts/provision.ts
+npm test                    # unit tests: domain rules, email templates, route helpers (no database)
+npm run test:integration    # the HTTP API end to end against MySQL
 ```
 
-This is idempotent (`createIfNotExists`), so it is safe to re-run. Run
-`npm run provision` against the Azure Cosmos account before deploying a
-version that adds containers — this billing release adds `settings` and
-`accountLines`, and the Members screen's Hours and Due need them.
+The integration suite starts the real server on a random port and drives it
+over HTTP: registration races, magic-link sign-in and rate limiting, rank
+allocation, simultaneous bookings never overselling a slot, waiting-list
+promotion, roster controls, admin CRUD and its refusals, billing, and the
+cutoff tick. It runs against a **separate `badminton_test` database** and
+empties its tables first; it refuses to run against a database whose name
+does not end in `_test`. `docker-compose.yml` creates that database on a
+fresh volume; on an existing volume, or your own server, create it once:
 
-### 3. Application settings (Azure Functions / SWA API)
+```
+docker exec -i badminton-mysql mysql -uroot -plocal-root-password < api/db/init/01-test-database.sql
+```
 
-Set these as Application Settings on the Static Web Apps resource (or in
-`api/local.settings.json`, gitignored, for local development):
+CI (`.github/workflows/ci.yml`) runs the type-check and both suites on every
+push and pull request, with MySQL as a service container.
+
+## Deploying
+
+The app is one Node process plus one MySQL database, so it runs on any Node
+host (a VPS, Render, Railway, Fly.io, Azure App Service, …) or as a container
+built from the `Dockerfile`:
+
+```
+docker build -t badminton .
+docker run --env-file api/.env -p 8080:8080 badminton
+```
+
+1. Create a MySQL 8 database (most managed MySQL services work; MariaDB 10.6+
+   should too, but is not tested).
+2. Run the migration against it once, and again after any upgrade that adds
+   tables: `npm run migrate` from `api/` with the variables below set (or
+   `docker run --rm --env-file … badminton node --import tsx scripts/migrate.ts`).
+3. Start the server with the variables below.
+4. Schedule the cutoff tick hourly: either set `TICK_INTERVAL_MINUTES=60` on
+   the server, or enable the `schedule:` block in `.github/workflows/cutoff.yml`
+   with the `PUBLIC_BASE_URL` and `CRON_SECRET` repository secrets set. Running
+   both is harmless; a tick is idempotent.
+
+### Environment variables
 
 | Variable | Purpose |
 |---|---|
-| `COSMOS_ENDPOINT` | Cosmos DB account URI |
-| `COSMOS_KEY` | Cosmos DB primary key |
-| `JWT_SECRET` | Random string, at least 32 characters, signs magic-link/session tokens |
-| `SMTP_HOST` | SMTP server host. When set, mail sends over SMTP instead of Brevo — takes priority if both are configured |
-| `SMTP_PORT` | SMTP server port (default `587`) |
-| `SMTP_SECURE` | `true` for implicit TLS (typically port 465); omit or `false` for STARTTLS (typically port 587) |
-| `SMTP_USER` / `SMTP_PASS` | SMTP auth credentials (e.g. an app password for a Gmail/Outlook/other mailbox) |
-| `SMTP_FROM` | "From" address/header used for SMTP sends, e.g. `Court Booking <you@example.com>` — required whenever `SMTP_HOST` is set |
-| `BREVO_API_KEY` | Brevo API key for sending mail (used only when `SMTP_HOST` is not set) |
-| `BREVO_SENDER` | Verified "from" address for Brevo |
-| `PUBLIC_BASE_URL` | The deployed site's base URL (used in magic-link emails and by the cron tick) |
-| `CRON_SECRET` | Shared secret the cutoff workflow sends as `x-cron-secret` to authenticate the tick endpoint |
-| `ADMIN_EMAILS` | Comma-separated emails bootstrapped as admins at *registration* (not on first login — before any admin exists in Cosmos). Set this before an intended admin registers: registering while an address is missing from this list creates a `PENDING` player instead, and re-registering the same address later is rejected as a duplicate |
-| `DEV_AUTH_KEY` | Optional, for demos only — **never set this on a real production deployment**. When set, `GET /api/auth/dev-login?email=<address>&key=<this value>` signs that address straight in and redirects to `/`, skipping the magic-link email entirely: a standing, bookmarkable sign-in link. Left unset, the route always answers 404 (it does not "reject" a request — it behaves as if it does not exist at all, same as a wrong key). Anyone holding both the key and a registered member's email can sign in as them, so treat the key itself as a secret and rotate/remove it once real members are on the site |
+| `DATABASE_URL` | `mysql://user:pass@host:3306/dbname`. Alternatively use the `MYSQL_*` variables below |
+| `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_DATABASE` / `MYSQL_USER` / `MYSQL_PASSWORD` | MySQL connection, when `DATABASE_URL` is not set |
+| `MYSQL_SSL` | `true` to require TLS to the database (typical for managed MySQL) |
+| `MYSQL_POOL_SIZE` | Connection pool size (default 10) |
+| `PORT` | HTTP port (default 4280) |
+| `TRUST_PROXY` | `1` when behind a reverse proxy / load balancer |
+| `JWT_SECRET` | Random string, at least 32 characters, signs session cookies |
+| `PUBLIC_BASE_URL` | The site's public base URL (used in magic-link emails) |
+| `CRON_SECRET` | Shared secret sent as `x-cron-secret` to `POST /api/cron/tick` |
+| `TICK_INTERVAL_MINUTES` | Optional: run the cutoff tick inside the server every N minutes |
+| `ADMIN_EMAILS` | Comma-separated addresses that become admins when they *register* |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | Send mail over SMTP (takes priority over Brevo) |
+| `BREVO_API_KEY` / `BREVO_SENDER` | Send mail through Brevo when SMTP is not configured |
+| `EMAIL_TRANSPORT` | `console` for local demos only: write mail to `api/.local/mail/` instead of sending |
+| `LOCAL_DEV` | `1` only for plain-HTTP local runs (drops the cookie's `Secure` flag) |
+| `WEB_DIR` | Override where the SPA files are served from (the Docker image sets it) |
+| `DEV_AUTH_KEY` | Demo only — **never in production**. Enables `GET /api/auth/dev-login?email=…&key=…`, a standing sign-in link |
 
-### 4. GitHub Actions secrets
+## Accounts from the command line
 
-Set these as repository secrets (Settings → Secrets and variables → Actions)
-before running the `Deploy` or `Cutoff tick` workflows manually:
-
-| Secret | Used by |
-|---|---|
-| `AZURE_STATIC_WEB_APPS_API_TOKEN` | `deploy.yml` — deployment token from the SWA resource |
-| `PUBLIC_BASE_URL` | `cutoff.yml` — same value as the app setting above |
-| `CRON_SECRET` | `cutoff.yml` — same value as the app setting above |
-
-`GITHUB_TOKEN` is provided automatically by Actions and needs no setup.
-
-### 5. First deploy, then re-enable automation
-
-1. Set the secrets above.
-2. Manually run the `Deploy` workflow to publish the first version.
-3. Once that succeeds, uncomment the `schedule:` trigger in
-   `.github/workflows/cutoff.yml` so the hourly tick runs on its own.
-4. Optionally, restore automatic deployment on push to `main` — see the
-   comment at the top of `deploy.yml` for exactly what to change.
-
-## Local development
-
-For running the whole demo (Cosmos emulator, seeded data, both processes,
-the web UI at http://localhost:4280), see **"Run the demo locally"** above —
-it documents workarounds this section doesn't, for problems you will very
-likely hit (Azure Functions Core Tools failing to install/run, in
-particular). Don't run `npm start` below before reading that section, or
-the first thing you'll see is a `chalk.red is not a function` crash with no
-explanation.
-
-For just the API, without the web frontend or the Cosmos emulator wired up:
-
-```
-cd api
-npm ci
-npm run build       # tsc
-npm test            # vitest
-npm start            # build + func start (requires Azure Functions Core Tools)
-```
-
-`api/local.settings.json` (gitignored) should hold the application settings
-from the table above for local runs. Note that `npm start` here only starts
-the Functions host — it never serves `web/`, so hitting it directly gets
-you JSON API responses, not the app in a browser; for that, follow
-"Run the demo locally" instead.
+`npm run manage-account -- --email x@example.com --name "X" --role admin`
+creates or updates a member directly in the database; see
+`.claude/skills/manage-account/SKILL.md` for every option.

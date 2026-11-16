@@ -1,13 +1,14 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
-import { ConflictExhausted, containers, readSlot, withEtagRetry, writeSlot } from '../infra/cosmos.js';
+import { ConflictExhausted, isDuplicateKey, transaction } from '../infra/db.js';
+import { insertSlot, readSlot, writeSlot } from '../infra/slots.js';
+import { getVenue } from '../infra/taxonomy.js';
 import { requireAdmin } from '../infra/auth.js';
-import { json, problem } from '../infra/http.js';
+import { json, problem, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
 import { queueEmail } from '../infra/email.js';
 import { capacityOf, validateSlotConfig } from '../domain/rules.js';
 import { confirmedOf, isLive } from '../domain/booking.js';
 import { loadPlayers } from '../services/slotService.js';
 import { slotDetailFor } from './slots.js';
-import type { SlotDoc, VenueDoc } from '../domain/types.js';
+import type { SlotDoc } from '../domain/types.js';
 
 const DEFAULT_MAX_PER_COURT = 5;
 const DEFAULT_MIN_PER_COURT = 4;
@@ -41,7 +42,7 @@ export async function createSlot(req: HttpRequest): Promise<HttpResponseInit> {
   const endsAtDate = parseDate(body.endsAt);
   if (!endsAtDate) return problem(400, 'endsAt is not a valid date');
 
-  const { resource: venue } = await containers.venues.item(body.venueId, body.venueId).read<VenueDoc>();
+  const venue = await getVenue(body.venueId);
   if (!venue) return problem(404, 'venue not found');
 
   const config = {
@@ -56,7 +57,7 @@ export async function createSlot(req: HttpRequest): Promise<HttpResponseInit> {
     // Derived from the parsed instant, not the raw request string: two ISO
     // strings naming the same instant with different offsets must collide (so
     // the 409 duplicate guard below actually catches them), and an arbitrary
-    // request string must never leak path-unsafe characters into a Cosmos id.
+    // request string must never leak path-unsafe characters into a slot id.
     id: `slot_${startsAtDate.toISOString().replace(/[:.]/g, '')}_${slugify(venue.name)}`,
     venueId: venue.id,
     venueName: venue.name,
@@ -71,11 +72,9 @@ export async function createSlot(req: HttpRequest): Promise<HttpResponseInit> {
   };
 
   try {
-    await containers.slots.items.create(slot);
+    await transaction((conn) => insertSlot(slot, conn));
   } catch (error) {
-    if (typeof error === 'object' && error !== null && (error as { code?: number }).code === 409) {
-      return problem(409, 'a slot already exists at that venue and time');
-    }
+    if (isDuplicateKey(error)) return problem(409, 'a slot already exists at that venue and time');
     throw error;
   }
   return json(201, { slot });
@@ -107,32 +106,30 @@ export async function editSlot(req: HttpRequest): Promise<HttpResponseInit> {
   }
 
   try {
-    // Read-mutate-write under If-Match: a booking, withdrawal or roster action
-    // landing between our read and our write must not be silently clobbered.
-    const written = await withEtagRetry<SlotDoc>(
-      async () => {
-        const doc = await readSlot(req.params.id ?? '');
-        return doc ? { doc } : null;
-      },
-      (doc) => {
-        const config = {
-          courtCount: body.courtCount ?? doc.courtCount,
-          maxPerCourt: body.maxPerCourt ?? doc.maxPerCourt,
-          minPerCourt: body.minPerCourt ?? doc.minPerCourt,
-        };
-        const errors = validateSlotConfig(config);
-        if (errors.length > 0) return { error: errors.join('; ') };
+    // Read-mutate-write on the locked row: a booking, withdrawal or roster
+    // action landing between our read and our write must not be clobbered.
+    const written = await transaction(async (conn): Promise<{ doc: SlotDoc } | { error: string }> => {
+      const doc = await readSlot(req.params.id ?? '', conn, true);
+      if (!doc) return { error: 'not found' };
 
-        return {
-          ...doc,
-          ...config,
-          ...(startsAtIso ? { startsAt: startsAtIso } : {}),
-          ...(endsAtIso ? { endsAt: endsAtIso } : {}),
-          ...(typeof body.free === 'boolean' ? { free: body.free } : {}),
-        };
-      },
-      (doc, etag) => writeSlot(doc, etag),
-    );
+      const config = {
+        courtCount: body.courtCount ?? doc.courtCount,
+        maxPerCourt: body.maxPerCourt ?? doc.maxPerCourt,
+        minPerCourt: body.minPerCourt ?? doc.minPerCourt,
+      };
+      const errors = validateSlotConfig(config);
+      if (errors.length > 0) return { error: errors.join('; ') };
+
+      const next: SlotDoc = {
+        ...doc,
+        ...config,
+        ...(startsAtIso ? { startsAt: startsAtIso } : {}),
+        ...(endsAtIso ? { endsAt: endsAtIso } : {}),
+        ...(typeof body.free === 'boolean' ? { free: body.free } : {}),
+      };
+      await writeSlot(next, conn);
+      return { doc: next };
+    });
 
     if ('error' in written) {
       return written.error === 'not found' ? problem(404, 'slot not found') : problem(400, written.error);
@@ -152,40 +149,33 @@ export async function editSlot(req: HttpRequest): Promise<HttpResponseInit> {
 }
 
 /**
- * Shared by the cancel route and the UNDER_STRENGTH decision endpoint. Writes
- * under If-Match like every other slot mutation; a persistent conflict throws
+ * Shared by the cancel route and the UNDER_STRENGTH decision endpoint. Locks
+ * the slot like every other slot mutation; a persistent deadlock throws
  * ConflictExhausted, which both callers below catch and map to 409.
  */
 export async function cancelSlotById(
   slotId: string,
   reason: string,
 ): Promise<{ slot: SlotDoc } | { error: string }> {
-  const written = await withEtagRetry<SlotDoc>(
-    async () => {
-      const doc = await readSlot(slotId);
-      return doc ? { doc } : null;
-    },
-    (doc) => ({ ...doc, status: 'CANCELLED' as const }),
-    (doc, etag) => writeSlot(doc, etag),
-  );
+  return transaction(async (conn) => {
+    const doc = await readSlot(slotId, conn, true);
+    if (!doc) return { error: 'slot not found' };
 
-  if ('error' in written) {
-    return written.error === 'not found' ? { error: 'slot not found' } : written;
-  }
+    const cancelled: SlotDoc = { ...doc, status: 'CANCELLED' };
+    await writeSlot(cancelled, conn);
 
-  const cancelled = written.doc;
-  const players = await loadPlayers(cancelled.bookings.map((b) => b.playerId));
-  for (const booking of cancelled.bookings) {
-    if (!isLive(booking)) continue;
-    const player = players.get(booking.playerId);
-    if (player) {
-      await queueEmail(player.email, 'SLOT_CANCELLED', {
-        venueName: cancelled.venueName, startsAt: cancelled.startsAt, reason,
-      });
+    const players = await loadPlayers(cancelled.bookings.map((b) => b.playerId), conn);
+    for (const booking of cancelled.bookings) {
+      if (!isLive(booking)) continue;
+      const player = players.get(booking.playerId);
+      if (player) {
+        await queueEmail(player.email, 'SLOT_CANCELLED', {
+          venueName: cancelled.venueName, startsAt: cancelled.startsAt, reason,
+        }, conn);
+      }
     }
-  }
-
-  return { slot: cancelled };
+    return { slot: cancelled };
+  });
 }
 
 export async function cancelSlot(req: HttpRequest): Promise<HttpResponseInit> {
@@ -217,7 +207,7 @@ export async function getRoster(req: HttpRequest): Promise<HttpResponseInit> {
   return json(200, slotDetailFor(slot, who, players, who.isAdmin && who.status === 'APPROVED'));
 }
 
-app.http('createSlot', { methods: ['POST'], route: 'manage/slots', authLevel: 'anonymous', handler: createSlot });
-app.http('editSlot', { methods: ['PATCH'], route: 'manage/slots/{id}', authLevel: 'anonymous', handler: editSlot });
-app.http('cancelSlot', { methods: ['DELETE'], route: 'manage/slots/{id}', authLevel: 'anonymous', handler: cancelSlot });
-app.http('getRoster', { methods: ['GET'], route: 'manage/slots/{id}/roster', authLevel: 'anonymous', handler: getRoster });
+route('POST', 'manage/slots', createSlot);
+route('PATCH', 'manage/slots/:id', editSlot);
+route('DELETE', 'manage/slots/:id', cancelSlot);
+route('GET', 'manage/slots/:id/roster', getRoster);

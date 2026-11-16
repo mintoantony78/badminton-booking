@@ -1,6 +1,5 @@
-import { app, type HttpRequest, type HttpResponseInit } from '@azure/functions';
 import { requirePlayer } from '../infra/auth.js';
-import { json } from '../infra/http.js';
+import { json, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
 
 /**
  * GET /api/me — spec section 8. Deliberately behind requirePlayer, not
@@ -27,4 +26,4 @@ export async function getMe(req: HttpRequest): Promise<HttpResponseInit> {
   });
 }
 
-app.http('getMe', { methods: ['GET'], route: 'me', authLevel: 'anonymous', handler: getMe });
+route('GET', 'me', getMe);

@@ -1,6 +1,10 @@
-import { containers } from '../src/infra/cosmos.js';
+import { closeDb, transaction } from '../src/infra/db.js';
+import { upsertPlayer } from '../src/infra/players.js';
+import { upsertSlot } from '../src/infra/slots.js';
+import { saveCategory, saveVenue } from '../src/infra/taxonomy.js';
+import { writePeriods } from '../src/services/billingService.js';
 import { reconcile } from '../src/domain/booking.js';
-import type { BookingEntry, CategoryDoc, EmailIndexDoc, PlayerDoc, RatesDoc, SlotDoc, VenueDoc } from '../src/domain/types.js';
+import type { BookingEntry, CategoryDoc, PlayerDoc, RatePeriod, SlotDoc, VenueDoc } from '../src/domain/types.js';
 
 const PLAYERS: Array<{ name: string; email: string; rank: number; isAdmin: boolean }> = [
   { name: 'Ada (admin)', email: 'admin@example.com', rank: 6, isAdmin: true },
@@ -81,22 +85,17 @@ async function seed(): Promise<void> {
     { id: 'cat-intermediate', name: 'Intermediate', sortOrder: 2 },
     { id: 'cat-beginner', name: 'Beginner', sortOrder: 3 },
   ];
-  for (const c of categories) await containers.categories.items.upsert(c);
+  for (const c of categories) await saveCategory(c);
 
   const venue: VenueDoc = { id: 'venue-a', name: 'Riverside Sports Hall', defaultCourtCount: 2 };
-  await containers.venues.items.upsert(venue);
+  await saveVenue(venue);
 
   // One open-ended rate from a fixed date, so the demo shows real dues from the
   // first sign-in and the billing start stays put when the seed is re-run on a
-  // later day. It upserts the whole document, so a re-seed also resets any rate
+  // later day. It replaces every period, so a re-seed also resets any rate
   // changed on the Rates & fees screen — the same as it does for members.
-  const rates: RatesDoc = {
-    id: 'rates',
-    periods: [{ id: 'rate_demo', from: '2026-01-01', to: null, pencePerHour: 500, note: 'Demo rate' }],
-    updatedBy: 'p_admin',
-    updatedAt: new Date().toISOString(),
-  };
-  await containers.settings.items.upsert(rates);
+  const periods: RatePeriod[] = [{ id: 'rate_demo', from: '2026-01-01', to: null, pencePerHour: 500, note: 'Demo rate' }];
+  await transaction((conn) => writePeriods(periods, null, new Date(), conn));
   console.log('rates ready: £5.00 an hour from 2026-01-01');
 
   for (const p of PLAYERS) {
@@ -111,19 +110,7 @@ async function seed(): Promise<void> {
       isAdmin: p.isAdmin,
       createdAt: new Date().toISOString(),
     };
-    await containers.players.items.upsert(player);
-
-    // Both documents, always. Sign-in resolves an address through emailIndex,
-    // never by scanning players — a seeded player with no index row can never
-    // receive a magic link, and the failure looks like "the link was never sent"
-    // rather than anything pointing at the seed.
-    const index: EmailIndexDoc = {
-      id: p.email.toLowerCase(),
-      email: p.email.toLowerCase(),
-      playerId: id,
-      claimedAt: new Date().toISOString(),
-    };
-    await containers.emailIndex.items.upsert(index);
+    await upsertPlayer(player);
     console.log(`player ready: ${p.email} (rank ${p.rank}${p.isAdmin ? ', admin' : ''})`);
   }
 
@@ -234,7 +221,7 @@ async function seed(): Promise<void> {
   ];
 
   // Run the real allocator over the seeded rosters rather than writing court
-  // numbers by hand: these documents go straight into Cosmos without passing
+  // numbers by hand: these rows go straight into MySQL without passing
   // through a route, so nothing else would ever group them, and a hand-written
   // grouping could disagree with what the allocator actually does.
   const rankOf = (playerId: string): number =>
@@ -243,9 +230,10 @@ async function seed(): Promise<void> {
 
   for (const raw of slots) {
     const slot = raw.status === 'OPEN' ? reconcile(raw, rankOf, new Date()).slot : raw;
-    await containers.slots.items.upsert(slot);
+    await transaction((conn) => upsertSlot(slot, conn));
     console.log(`slot ready: ${slot.startsAt} (${slot.courtCount} courts, capacity ${slot.courtCount * slot.maxPerCourt})`);
   }
 }
 
 await seed();
+await closeDb();

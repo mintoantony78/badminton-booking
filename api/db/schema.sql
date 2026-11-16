@@ -1,0 +1,156 @@
+-- The whole schema. Every statement is idempotent, so `npm run migrate` is
+-- safe to re-run against a database that already has some or all of it.
+--
+-- All DATETIME(3) columns hold UTC; the API converts to and from ISO-8601
+-- strings at the edge (src/infra/db.ts) and never relies on the server's
+-- time_zone. DATE columns are London calendar dates (billing), stored as-is.
+
+CREATE TABLE IF NOT EXISTS categories (
+  id          VARCHAR(64)  NOT NULL,
+  name        VARCHAR(200) NOT NULL,
+  sort_order  INT          NOT NULL DEFAULT 0,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS venues (
+  id                   VARCHAR(64)  NOT NULL,
+  name                 VARCHAR(200) NOT NULL,
+  address              VARCHAR(500) NULL,
+  default_court_count  INT          NOT NULL DEFAULT 1,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- `email` is UNIQUE: that one constraint replaces Cosmos's separate emailIndex
+-- container and its claim/takeover protocol. It is always stored lower-cased.
+CREATE TABLE IF NOT EXISTS players (
+  id           VARCHAR(64)  NOT NULL,
+  email        VARCHAR(320) NOT NULL,
+  name         VARCHAR(200) NOT NULL,
+  phone        VARCHAR(50)  NULL,
+  player_rank  INT          NULL,
+  category_id  VARCHAR(64)  NULL,
+  status       ENUM('PENDING','APPROVED','REJECTED','DEACTIVATED') NOT NULL,
+  is_admin     TINYINT(1)   NOT NULL DEFAULT 0,
+  created_at   DATETIME(3)  NOT NULL,
+  approved_at  DATETIME(3)  NULL,
+  approved_by  VARCHAR(64)  NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_players_email (email),
+  KEY ix_players_category (category_id),
+  CONSTRAINT fk_players_category FOREIGN KEY (category_id) REFERENCES categories (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- venue_name is a copy, as in the original design: a venue may be deleted
+-- once it has no future slots, and its past slots must still read properly.
+-- That is also why venue_id carries no foreign key.
+CREATE TABLE IF NOT EXISTS slots (
+  id               VARCHAR(128) NOT NULL,
+  venue_id         VARCHAR(64)  NOT NULL,
+  venue_name       VARCHAR(200) NOT NULL,
+  starts_at        DATETIME(3)  NOT NULL,
+  ends_at          DATETIME(3)  NOT NULL,
+  court_count      INT          NOT NULL,
+  max_per_court    INT          NOT NULL,
+  min_per_court    INT          NOT NULL,
+  status           ENUM('OPEN','ALLOCATED','UNDER_STRENGTH','CANCELLED','COMPLETED') NOT NULL,
+  allocated_at     DATETIME(3)  NULL,
+  courts_released  INT          NOT NULL DEFAULT 0,
+  free             TINYINT(1)   NOT NULL DEFAULT 0,
+  PRIMARY KEY (id),
+  KEY ix_slots_starts (starts_at),
+  KEY ix_slots_status_ends (status, ends_at),
+  KEY ix_slots_venue (venue_id, ends_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- One row per booking entry. `seq` keeps the entries in the order the domain
+-- layer holds them (booking order), which allocation tie-breaks rely on. A
+-- player may have several rows on one slot (withdrew, then re-booked).
+CREATE TABLE IF NOT EXISTS bookings (
+  slot_id       VARCHAR(128) NOT NULL,
+  seq           INT          NOT NULL,
+  player_id     VARCHAR(64)  NOT NULL,
+  booked_at     DATETIME(3)  NOT NULL,
+  status        ENUM('CONFIRMED','WAITLISTED','WITHDRAWN','REMOVED') NOT NULL,
+  court         INT          NULL,
+  pinned        TINYINT(1)   NOT NULL DEFAULT 0,
+  withdrawn_at  DATETIME(3)  NULL,
+  removed_by    VARCHAR(64)  NULL,
+  held          TINYINT(1)   NOT NULL DEFAULT 0,
+  PRIMARY KEY (slot_id, seq),
+  KEY ix_bookings_player (player_id),
+  CONSTRAINT fk_bookings_slot FOREIGN KEY (slot_id) REFERENCES slots (id) ON DELETE CASCADE,
+  CONSTRAINT fk_bookings_player FOREIGN KEY (player_id) REFERENCES players (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Magic-link tokens, by SHA-256 of the raw token. Expired rows are ignored on
+-- read and swept by the cron tick.
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  id          CHAR(64)    NOT NULL,
+  player_id   VARCHAR(64) NOT NULL,
+  expires_at  DATETIME(3) NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_auth_tokens_expiry (expires_at),
+  CONSTRAINT fk_auth_tokens_player FOREIGN KEY (player_id) REFERENCES players (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Sign-in link rate limiting: one row per (address hash, clock hour).
+CREATE TABLE IF NOT EXISTS login_rate_limits (
+  bucket      VARCHAR(100) NOT NULL,
+  hits        INT          NOT NULL,
+  expires_at  DATETIME(3)  NOT NULL,
+  PRIMARY KEY (bucket),
+  KEY ix_login_rate_limits_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS outbox (
+  id          VARCHAR(64)  NOT NULL,
+  to_address  VARCHAR(320) NOT NULL,
+  template    VARCHAR(64)  NOT NULL,
+  payload     JSON         NOT NULL,
+  status      ENUM('PENDING','SENT','FAILED') NOT NULL,
+  attempts    INT          NOT NULL DEFAULT 0,
+  last_error  TEXT         NULL,
+  created_at  DATETIME(3)  NOT NULL,
+  PRIMARY KEY (id),
+  KEY ix_outbox_dispatch (status, attempts, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Club-wide hourly rates. Saving rates locks the `rates` row in `settings`
+-- so two admins' edits serialise and the overlap check always sees the truth.
+CREATE TABLE IF NOT EXISTS settings (
+  name        VARCHAR(64) NOT NULL,
+  updated_by  VARCHAR(64) NULL,
+  updated_at  DATETIME(3) NULL,
+  PRIMARY KEY (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS rate_periods (
+  id              VARCHAR(64)  NOT NULL,
+  date_from       DATE         NOT NULL,
+  date_to         DATE         NULL,
+  pence_per_hour  INT          NOT NULL,
+  note            VARCHAR(500) NOT NULL DEFAULT '',
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Items (charges or credits) and payments on a player's account. A bulk item's
+-- id is `${batchId}_${playerId}`, so a resent submission collides on the
+-- primary key instead of duplicating a charge.
+CREATE TABLE IF NOT EXISTS account_lines (
+  id            VARCHAR(160) NOT NULL,
+  player_id     VARCHAR(64)  NOT NULL,
+  kind          ENUM('ITEM','PAYMENT') NOT NULL,
+  line_date     DATE         NOT NULL,
+  amount_pence  INT          NOT NULL,
+  label         VARCHAR(200) NULL,
+  method        ENUM('CASH','BANK_TRANSFER','CARD','OTHER') NULL,
+  note          TEXT         NOT NULL,
+  batch_id      VARCHAR(80)  NULL,
+  created_by    VARCHAR(64)  NOT NULL,
+  created_at    DATETIME(3)  NOT NULL,
+  updated_by    VARCHAR(64)  NULL,
+  updated_at    DATETIME(3)  NULL,
+  PRIMARY KEY (id),
+  KEY ix_account_lines_player (player_id),
+  CONSTRAINT fk_account_lines_player FOREIGN KEY (player_id) REFERENCES players (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

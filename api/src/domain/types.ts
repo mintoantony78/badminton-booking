@@ -16,19 +16,6 @@ export interface PlayerDoc {
   approvedBy?: string;
 }
 
-export interface EmailIndexDoc {
-  id: string;
-  email: string;
-  playerId: string;
-  /**
-   * When this row was claimed for `playerId`. Optional because rows written
-   * before the takeover grace period existed do not carry it; see
-   * playerService.claimIsStale for how those are treated.
-   */
-  claimedAt?: string;
-  _etag?: string;
-}
-
 export interface CategoryDoc {
   id: string;
   name: string;
@@ -78,7 +65,6 @@ export interface SlotDoc {
    * billing carry no such field, and absent means charged.
    */
   free?: boolean;
-  _etag?: string;
 }
 
 /** A player as the allocator sees them: rank plus the tie-breakers. */
@@ -120,15 +106,6 @@ export interface RatePeriod {
   note: string;
 }
 
-/** The single `settings` document holding every rate period (id `rates`). */
-export interface RatesDoc {
-  id: 'rates';
-  periods: RatePeriod[];
-  updatedBy: string | null;
-  updatedAt: string | null;
-  _etag?: string;
-}
-
 export type PaymentMethod = 'CASH' | 'BANK_TRANSFER' | 'CARD' | 'OTHER';
 
 /** A charge, a credit (a negative ITEM) or a payment on one player's account. */
@@ -147,5 +124,4 @@ export interface AccountLine {
   createdAt: string;
   updatedBy: string | null;
   updatedAt: string | null;
-  _etag?: string;
 }

@@ -312,7 +312,7 @@ export const PAYMENT_METHODS: readonly PaymentMethod[] = ['CASH', 'BANK_TRANSFER
 
 /**
  * A bulk item's line id is `${batchId}_${playerId}`, so the batch id is part of
- * a Cosmos document id and must not carry `/`, `\`, `?` or `#`.
+ * an account line id and must not carry `/`, `\`, `?` or `#`.
  */
 export const BATCH_ID = /^batch_[A-Za-z0-9-]{8,64}$/;
 

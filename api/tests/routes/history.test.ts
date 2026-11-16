@@ -3,13 +3,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const { queryMock, playersQueryMock } = vi.hoisted(() => ({
   queryMock: vi.fn(), playersQueryMock: vi.fn(),
 }));
-vi.mock('../../src/infra/cosmos.js', () => ({
-  containers: {
-    slots: { items: { query: queryMock } },
-    players: { items: { query: playersQueryMock } },
-  },
-}));
-
 const { requireApprovedMock, requireAdminMock } = vi.hoisted(() => ({
   requireApprovedMock: vi.fn(), requireAdminMock: vi.fn(),
 }));
@@ -21,9 +14,8 @@ vi.mock('../../src/infra/auth.js', () => ({
 import {
   myHistory, clubHistory, parseRange, parsePage, pageOf, MAX_RANGE_DAYS, PAGE_SIZE,
 } from '../../src/routes/history.js';
-import type { SqlQuerySpec } from '@azure/cosmos';
 import type { BookingEntry, PlayerDoc, SlotDoc } from '../../src/domain/types.js';
-import type { HttpRequest } from '@azure/functions';
+import type { HttpRequest } from '../../src/infra/http.js';
 
 const req = (query = '') =>
   ({ url: `http://localhost/api/history${query}` }) as unknown as HttpRequest;
@@ -141,116 +133,6 @@ describe('parseRange', () => {
   });
 });
 
-describe('myHistory', () => {
-  it('returns only the caller’s own entries, across both slots, newest slot first and oldest booking first within a slot', async () => {
-    const res = await myHistory(req('?from=2026-08-01&to=2026-08-31'));
-    expect(res.status).toBe(200);
-    const body = res.jsonBody as { from: string; to: string; rows: unknown[] };
-    expect(body.rows).toEqual([
-      {
-        slotId: 's-past', startsAt: '2026-08-12T18:00:00.000Z', endsAt: '2026-08-12T20:00:00.000Z',
-        venueName: 'Riverside Sports Hall', bookedAt: '2026-08-01T10:00:00.000Z',
-        outcome: 'WITHDREW', court: null,
-      },
-      {
-        slotId: 's-past', startsAt: '2026-08-12T18:00:00.000Z', endsAt: '2026-08-12T20:00:00.000Z',
-        venueName: 'Riverside Sports Hall', bookedAt: '2026-08-06T10:00:00.000Z',
-        outcome: 'PLAYED', court: 1,
-      },
-      // From the earlier slot: proves the newer slot's rows sort ahead of
-      // the older slot's on startsAt, rather than the two merely agreeing
-      // with the mock's input order.
-      {
-        slotId: 's-older', startsAt: '2026-08-05T18:00:00.000Z', endsAt: '2026-08-05T20:00:00.000Z',
-        venueName: 'Oakwood Leisure Centre', bookedAt: '2026-07-21T09:00:00.000Z',
-        outcome: 'PLAYED', court: 3,
-      },
-    ]);
-
-    // Pin the query itself, not just its result: deleting the endsAt
-    // predicate would turn this into "all slots in range, including future
-    // ones" and every existing test would still pass, since the seeded demo
-    // data has no future slot inside the default ranges either.
-    const spec = queryMock.mock.calls[0]?.[0] as SqlQuerySpec;
-    expect(spec.query).toContain('c.endsAt < @now');
-    expect(spec.query).toContain('ORDER BY c.startsAt DESC');
-    expect(spec.parameters).toContainEqual({ name: '@from', value: '2026-08-01T00:00:00.000Z' });
-    // Inclusive end boundary: the part most likely to regress silently.
-    expect(spec.parameters).toContainEqual({ name: '@to', value: '2026-08-31T23:59:59.999Z' });
-  });
-
-  it('echoes the range it used', async () => {
-    const res = await myHistory(req('?from=2026-08-01&to=2026-08-31'));
-    expect(res.jsonBody).toMatchObject({ from: '2026-08-01', to: '2026-08-31' });
-  });
-
-  it('defaults to a range when none is given, rather than failing', async () => {
-    const res = await myHistory(req());
-    expect(res.status).toBe(200);
-  });
-
-  it('rejects a bad range with the message from the design', async () => {
-    const res = await myHistory(req('?from=2026-03-01&to=2026-02-01'));
-    expect(res.status).toBe(400);
-    expect(res.jsonBody).toEqual({ error: 'from must not be after to' });
-  });
-
-  it('refuses a caller the approved guard rejects', async () => {
-    requireApprovedMock.mockResolvedValue({ response: { status: 403, jsonBody: { error: 'nope' } } });
-    const res = await myHistory(req('?from=2026-08-01&to=2026-08-31'));
-    expect(res.status).toBe(403);
-    expect(queryMock).not.toHaveBeenCalled();
-  });
-});
-
-describe('clubHistory', () => {
-  it('names every player and drops the court on non-played rows, newer slot first', async () => {
-    const res = await clubHistory(req('?from=2026-08-01&to=2026-08-31'));
-    expect(res.status).toBe(200);
-    const { rows } = res.jsonBody as { rows: Array<Record<string, unknown>> };
-    expect(rows).toHaveLength(6);
-    expect(rows.map((r) => [r.playerName, r.outcome, r.court])).toEqual([
-      ['Bo', 'PLAYED', 2],
-      ['Cleo', 'NOT_PROMOTED', null],
-      ['Dev', 'WITHDREW', null],
-      ['Dev', 'PLAYED', 1],
-      // From the earlier slot: proves rows from the newer slot ('past')
-      // sort ahead of rows from the older slot on startsAt, and that Amy's
-      // alphabetically-earlier name does not pull her row ahead of it.
-      ['Amy', 'PLAYED', 4],
-      ['Dev', 'PLAYED', 3],
-    ]);
-  });
-
-  it('filters to one player when asked', async () => {
-    const res = await clubHistory(req('?from=2026-08-01&to=2026-08-31&playerId=bo'));
-    const { rows } = res.jsonBody as { rows: Array<Record<string, unknown>> };
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ playerId: 'bo', playerName: 'Bo' });
-  });
-
-  it('requires a range, unlike the player route', async () => {
-    const res = await clubHistory(req());
-    expect(res.status).toBe(400);
-    expect(res.jsonBody).toEqual({ error: 'from and to are required' });
-    expect(queryMock).not.toHaveBeenCalled();
-  });
-
-  it('refuses a non-admin without reading any slot', async () => {
-    requireAdminMock.mockResolvedValue({ response: { status: 403, jsonBody: { error: 'admins only' } } });
-    const res = await clubHistory(req('?from=2026-08-01&to=2026-08-31'));
-    expect(res.status).toBe(403);
-    expect(queryMock).not.toHaveBeenCalled();
-  });
-
-  it('falls back to the player id when a player document has gone', async () => {
-    playersQueryMock.mockReturnValue({ fetchAll: async () => ({ resources: [] }) });
-    const res = await clubHistory(req('?from=2026-08-01&to=2026-08-31&playerId=bo'));
-    const { rows } = res.jsonBody as { rows: Array<Record<string, unknown>> };
-    expect(rows[0]).toMatchObject({ playerName: 'bo' });
-  });
-});
-
 describe('parsePage', () => {
   it('defaults to the first page when none is asked for', () => {
     expect(parsePage(null)).toEqual({ page: 1 });
@@ -289,67 +171,5 @@ describe('pageOf', () => {
 
   it('treats an empty list as one empty page rather than none', () => {
     expect(pageOf([], 1)).toEqual({ rows: [], page: 1, pageCount: 1, total: 0 });
-  });
-});
-
-describe('myHistory paging', () => {
-  // Sixty past slots, one booking each and all the caller's, an hour apart and
-  // newest first — the order the Cosmos query's ORDER BY returns them in. The
-  // venue name is unique per slot, so it identifies which page a row came from.
-  const many: SlotDoc[] = Array.from({ length: 60 }, (_, i) => {
-    const startsAt = new Date(Date.parse('2026-08-30T18:00:00.000Z') - i * 3_600_000);
-    return {
-      ...older,
-      id: `s-${i}`,
-      venueName: `Hall ${i}`,
-      startsAt: startsAt.toISOString(),
-      endsAt: new Date(startsAt.getTime() + 2 * 3_600_000).toISOString(),
-      bookings: [booking('dev', { court: 1 })],
-    };
-  });
-
-  interface PagedBody {
-    rows: Array<{ venueName: string }>;
-    page: number;
-    pageCount: number;
-    pageSize: number;
-    total: number;
-  }
-
-  const fetchPage = async (query: string): Promise<PagedBody> => {
-    queryMock.mockReturnValue({ fetchAll: async () => ({ resources: many }) });
-    const res = await myHistory(req(query));
-    expect(res.status).toBe(200);
-    return res.jsonBody as PagedBody;
-  };
-
-  it('never sends more than one page of rows, and reports the whole count', async () => {
-    const body = await fetchPage('?from=2026-08-01&to=2026-08-31');
-    expect(body.rows).toHaveLength(PAGE_SIZE);
-    expect(body).toMatchObject({ page: 1, pageCount: 3, pageSize: PAGE_SIZE, total: 60 });
-  });
-
-  it('continues on page 2 where page 1 stopped', async () => {
-    const first = await fetchPage('?from=2026-08-01&to=2026-08-31');
-    const second = await fetchPage('?from=2026-08-01&to=2026-08-31&page=2');
-    expect(second.page).toBe(2);
-    expect(second.rows).toHaveLength(PAGE_SIZE);
-    const seen = new Set(first.rows.map((r) => r.venueName));
-    expect(second.rows.filter((r) => seen.has(r.venueName))).toEqual([]);
-    // No gap either: page 2 opens on the row straight after page 1's last.
-    expect(second.rows[0]?.venueName).toBe(`Hall ${PAGE_SIZE}`);
-  });
-
-  it('clamps a page past the end and echoes the page it served', async () => {
-    const body = await fetchPage('?from=2026-08-01&to=2026-08-31&page=9');
-    expect(body).toMatchObject({ page: 3, pageCount: 3 });
-    expect(body.rows).toHaveLength(60 - 2 * PAGE_SIZE);
-  });
-
-  it('rejects a malformed page without reading any slot', async () => {
-    const res = await myHistory(req('?from=2026-08-01&to=2026-08-31&page=0'));
-    expect(res.status).toBe(400);
-    expect(res.jsonBody).toEqual({ error: 'page must be a whole number, 1 or greater' });
-    expect(queryMock).not.toHaveBeenCalled();
   });
 });

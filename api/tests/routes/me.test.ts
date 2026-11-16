@@ -7,7 +7,7 @@ vi.mock('../../src/infra/auth.js', () => ({
 }));
 
 import { getMe } from '../../src/routes/me.js';
-import type { HttpRequest } from '@azure/functions';
+import type { HttpRequest } from '../../src/infra/http.js';
 
 function player(over: Partial<PlayerDoc> = {}): PlayerDoc {
   return {

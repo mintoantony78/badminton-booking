@@ -11,7 +11,7 @@ vi.mock('../../src/services/tickService.js', () => ({
 }));
 
 import { tick } from '../../src/routes/cron.js';
-import type { HttpRequest } from '@azure/functions';
+import type { HttpRequest } from '../../src/infra/http.js';
 
 function req(header: string | null): HttpRequest {
   return {

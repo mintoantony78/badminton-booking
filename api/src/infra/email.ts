@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import nodemailer, { type Transporter } from 'nodemailer';
-import { containers } from './cosmos.js';
+import { db, nowSql, run, select, type Queryable } from './db.js';
 import { render, type TemplateId } from '../emails/templates.js';
 
 export const MAX_ATTEMPTS = 5;
@@ -13,7 +13,6 @@ const MAIL_DIR = '.local/mail';
  * would be worse than one that cannot send it at all.
  */
 function writeToConsole(to: string, template: TemplateId, payload: Record<string, unknown>): void {
-  // templates.ts exports `render`, returning { subject, text } — not `body`.
   const { subject, text } = render(template, payload);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const file = `To: ${to}\nTemplate: ${template}\nSubject: ${subject}\n\n${text}\n`;
@@ -23,15 +22,12 @@ function writeToConsole(to: string, template: TemplateId, payload: Record<string
   console.log(`\n=== EMAIL -> ${to} [${template}] ===\n${subject}\n\n${text}\n=== end ===\n`);
 }
 
-interface OutboxDoc {
+interface OutboxRow {
   id: string;
-  to: string;
+  to_address: string;
   template: TemplateId;
-  payload: Record<string, unknown>;
-  status: 'PENDING' | 'SENT' | 'FAILED';
+  payload: Record<string, unknown> | string;
   attempts: number;
-  lastError: string | null;
-  createdAt: string;
 }
 
 // Lazily created and cached: building it opens a pooled connection to the
@@ -87,19 +83,22 @@ async function transmit(to: string, template: TemplateId, payload: Record<string
   }
 }
 
-/** Queue a notification. Never sends inline, so a Brevo outage cannot fail a booking. */
+/**
+ * Queue a notification. Never sends inline, so a mail outage cannot fail a
+ * booking. Pass a transaction's connection to queue it atomically with the
+ * change it describes.
+ */
 export async function queueEmail(
   to: string,
   template: TemplateId,
   payload: Record<string, unknown>,
+  q: Queryable = db(),
 ): Promise<void> {
-  const doc: OutboxDoc = {
-    id: `eml_${crypto.randomUUID()}`,
-    to, template, payload,
-    status: 'PENDING', attempts: 0, lastError: null,
-    createdAt: new Date().toISOString(),
-  };
-  await containers.outbox.items.create(doc);
+  await run(
+    "INSERT INTO outbox (id, to_address, template, payload, status, attempts, last_error, created_at) VALUES (?, ?, ?, ?, 'PENDING', 0, NULL, ?)",
+    [`eml_${crypto.randomUUID()}`, to, template, JSON.stringify(payload), nowSql()],
+    q,
+  );
 }
 
 /** Magic links only: the player is waiting, so a failure must reach them. */
@@ -111,69 +110,43 @@ export async function sendNow(
   await transmit(to, template, payload);
 }
 
-/** Bounded retries for recording a successful send, so a transient Cosmos blip doesn't strand the row. */
+/** Bounded retries for recording a successful send, so a transient database blip doesn't strand the row. */
 const SENT_WRITE_ATTEMPTS = 3;
 
-/**
- * Last resort once the SENT write will not stick: advance `attempts` alone.
- *
- * This is what keeps MAX_ATTEMPTS bounding the damage. The dispatch query below
- * selects on `status IN ("PENDING","FAILED") AND attempts < @max`, so a row left
- * PENDING with its original `attempts` is re-selected on every tick, forever —
- * and since the send itself succeeds each time, the member receives the same
- * email indefinitely. Advancing the counter caps that at MAX_ATTEMPTS.
- *
- * A patch, not another replace: it is the smallest write the API offers — one
- * incr on one field, no document body — so it can still land when a whole-
- * document replace cannot (an oversized or mis-shaped stored document is one of
- * the faults that produces exactly this failure mode). It is not a different
- * document or a different partition, so a container- or partition-level write
- * fault defeats it too; the caller logs that case as the unbounded one.
- */
-async function advanceAttempts(id: string): Promise<boolean> {
-  try {
-    await containers.outbox.item(id, id).patch([{ op: 'incr', path: '/attempts', value: 1 }]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 export async function dispatchOutbox(limit = 50): Promise<{ sent: number; failed: number }> {
-  const { resources } = await containers.outbox.items.query<OutboxDoc>({
-    query: 'SELECT TOP @limit * FROM c WHERE c.status IN ("PENDING", "FAILED") AND c.attempts < @max ORDER BY c.createdAt ASC',
-    parameters: [{ name: '@limit', value: limit }, { name: '@max', value: MAX_ATTEMPTS }],
-  }).fetchAll();
+  const rows = await select<OutboxRow>(
+    "SELECT id, to_address, template, payload, attempts FROM outbox WHERE status IN ('PENDING', 'FAILED') AND attempts < ? ORDER BY created_at ASC LIMIT ?",
+    [MAX_ATTEMPTS, limit],
+  );
 
   let sent = 0;
   let failed = 0;
 
-  for (const doc of resources) {
-    const attempts = doc.attempts + 1;
+  for (const row of rows) {
+    // MySQL returns a JSON column already parsed; MariaDB stores JSON as text.
+    const payload = typeof row.payload === 'string' ? JSON.parse(row.payload) as Record<string, unknown> : row.payload;
 
     // Failure mode 1: the send itself failed. Nothing was delivered, so it is
     // always safe to mark this row FAILED/retriable.
     try {
-      await transmit(doc.to, doc.template, doc.payload);
+      await transmit(row.to_address, row.template, payload);
     } catch (error) {
-      await containers.outbox.item(doc.id, doc.id).replace({
-        ...doc, status: 'FAILED', attempts, lastError: String(error),
-      });
+      await run(
+        "UPDATE outbox SET status = 'FAILED', attempts = attempts + 1, last_error = ? WHERE id = ?",
+        [String(error), row.id],
+      );
       failed++;
       continue;
     }
 
     // Failure mode 2: the send succeeded, but recording that fact failed. This
-    // must never be folded into the same catch as above — doing so is exactly
-    // what let a delivered email get marked FAILED and re-sent by the next
-    // tick. Retry the bookkeeping write a few times; if it still doesn't stick,
-    // log loudly rather than silently leaving the row eligible for a duplicate
-    // send with no trace of the problem.
+    // must never be folded into the catch above — that is what would let a
+    // delivered email be marked FAILED and re-sent by the next tick.
     let recorded = false;
     let lastWriteError: unknown;
     for (let attempt = 0; attempt < SENT_WRITE_ATTEMPTS && !recorded; attempt++) {
       try {
-        await containers.outbox.item(doc.id, doc.id).replace({ ...doc, status: 'SENT', attempts, lastError: null });
+        await run("UPDATE outbox SET status = 'SENT', attempts = attempts + 1, last_error = NULL WHERE id = ?", [row.id]);
         recorded = true;
       } catch (error) {
         lastWriteError = error;
@@ -181,12 +154,9 @@ export async function dispatchOutbox(limit = 50): Promise<{ sent: number; failed
     }
     sent++;
     if (!recorded) {
-      const bounded = await advanceAttempts(doc.id);
       console.error(
-        `dispatchOutbox: sent ${doc.id} to ${doc.to} (${doc.template}) but failed to record its SENT status after ${SENT_WRITE_ATTEMPTS} attempts — `
-        + (bounded
-          ? `the row stays PENDING and will be re-sent, but attempts is now ${attempts} of ${MAX_ATTEMPTS}, so the duplicates are bounded`
-          : 'and its attempts counter could not be advanced either, so it will be re-sent on every later tick until the write fault is cleared — investigate now'),
+        `dispatchOutbox: sent ${row.id} to ${row.to_address} (${row.template}) but failed to record its SENT status `
+        + `after ${SENT_WRITE_ATTEMPTS} attempts — it will be re-sent on the next tick until the database recovers`,
         lastWriteError,
       );
     }

@@ -1,7 +1,6 @@
-import type { HttpRequest, HttpResponseInit } from '@azure/functions';
-import { containers } from './cosmos.js';
+import { problem, type HttpRequest, type HttpResponseInit } from './http.js';
+import { getPlayer } from './players.js';
 import { verifySession } from './jwt.js';
-import { problem } from './http.js';
 import type { PlayerDoc } from '../domain/types.js';
 
 function cookieValue(req: HttpRequest, name: string): string | null {
@@ -29,9 +28,9 @@ export async function requirePlayer(req: HttpRequest): Promise<Guarded> {
   if (!playerId) return { response: problem(401, 'your session has expired — sign in again') };
 
   // Deliberately a fresh read: cookie claims are never trusted for authorisation.
-  const { resource } = await containers.players.item(playerId, playerId).read<PlayerDoc>();
-  if (!resource) return { response: problem(401, 'your session has expired — sign in again') };
-  return { player: resource };
+  const player = await getPlayer(playerId);
+  if (!player) return { response: problem(401, 'your session has expired — sign in again') };
+  return { player };
 }
 
 export async function requireApproved(req: HttpRequest): Promise<Guarded> {

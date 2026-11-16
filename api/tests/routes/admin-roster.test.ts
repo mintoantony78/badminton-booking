@@ -21,20 +21,13 @@ const { FakeConflictExhausted, readPlayerMock } = vi.hoisted(() => ({
   FakeConflictExhausted: class extends Error {},
   readPlayerMock: vi.fn(),
 }));
-vi.mock('../../src/infra/cosmos.js', () => ({
-  ConflictExhausted: FakeConflictExhausted,
-  containers: {
-    players: { item: () => ({ read: readPlayerMock }) },
-    venues: { item: () => ({ read: vi.fn() }) },
-    slots: { item: () => ({ replace: vi.fn() }) },
-  },
-  readSlot: vi.fn(),
-  writeSlot: vi.fn(),
-  withEtagRetry: vi.fn(),
+vi.mock('../../src/infra/db.js', () => ({ ConflictExhausted: FakeConflictExhausted, transaction: vi.fn() }));
+vi.mock('../../src/infra/players.js', () => ({
+  getPlayer: async () => ((await readPlayerMock()) as { resource?: unknown } | undefined)?.resource ?? null,
 }));
 
 import { rosterAction, decideSlot } from '../../src/routes/admin-roster.js';
-import type { HttpRequest } from '@azure/functions';
+import type { HttpRequest } from '../../src/infra/http.js';
 import type { BookingEntry, PlayerDoc, SlotDoc } from '../../src/domain/types.js';
 
 function player(id: string, over: Partial<PlayerDoc> = {}): PlayerDoc {

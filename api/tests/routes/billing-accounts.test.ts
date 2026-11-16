@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { HttpRequest } from '@azure/functions';
+import type { HttpRequest } from '../../src/infra/http.js';
 import type { AccountLine, BookingEntry, PlayerDoc, RatePeriod, SlotDoc } from '../../src/domain/types.js';
 
 const { requireAdminMock, requirePlayerMock } = vi.hoisted(() => ({
@@ -8,7 +8,6 @@ const { requireAdminMock, requirePlayerMock } = vi.hoisted(() => ({
 vi.mock('../../src/infra/auth.js', () => ({ requireAdmin: requireAdminMock, requirePlayer: requirePlayerMock }));
 
 const { FakeConflictExhausted } = vi.hoisted(() => ({ FakeConflictExhausted: class extends Error {} }));
-vi.mock('../../src/infra/cosmos.js', () => ({ ConflictExhausted: FakeConflictExhausted, containers: {} }));
 
 const { loadPeriodsMock, loadBillableSlotsMock, loadLinesMock, allPlayerIdsMock } = vi.hoisted(() => ({
   loadPeriodsMock: vi.fn(), loadBillableSlotsMock: vi.fn(), loadLinesMock: vi.fn(), allPlayerIdsMock: vi.fn(),
