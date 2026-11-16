@@ -3,7 +3,7 @@ export type TemplateId =
   | 'REGISTRATION_APPROVED' | 'REGISTRATION_REJECTED' | 'BOOKING_ACK'
   | 'SLOT_ALLOCATED' | 'SLOT_ALLOCATED_WAITLISTED' | 'WAITLIST_PROMOTED' | 'COURT_CHANGED'
   | 'WITHDRAWAL_CONFIRMED' | 'REMOVED_BY_ADMIN' | 'COURTS_RELEASED'
-  | 'SLOT_UNDER_STRENGTH' | 'SLOT_CANCELLED';
+  | 'SLOT_UNDER_STRENGTH' | 'SLOT_CANCELLED' | 'SLOT_UPDATED';
 
 type Payload = Record<string, unknown>;
 
@@ -18,6 +18,13 @@ function when(iso: string): string {
     timeZone: 'Europe/London',
     weekday: 'long', day: 'numeric', month: 'long',
     hour: 'numeric', minute: '2-digit', hour12: true,
+  }).format(new Date(iso));
+}
+
+/** "9:00 pm" in the club's timezone. */
+function clock(iso: string): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/London', hour: 'numeric', minute: '2-digit', hour12: true,
   }).format(new Date(iso));
 }
 
@@ -155,6 +162,19 @@ export function render(template: TemplateId, payload: Payload): { subject: strin
           + `below the minimum of ${num(payload, 'minPerCourt')} for a court. `
           + 'Cancel it or choose to play anyway in the admin console.',
       };
+
+    case 'SLOT_UPDATED': {
+      const moved = str(payload, 'previousVenueName') !== str(payload, 'venueName')
+        || str(payload, 'previousStartsAt') !== str(payload, 'startsAt');
+      return {
+        subject: `Session changed: ${session(payload)}`,
+        text: `A session you are booked on has changed. It is now at ${session(payload)}`
+          + (str(payload, 'endsAt') ? `, finishing at ${clock(str(payload, 'endsAt'))}` : '')
+          + '.'
+          + (moved ? `\n\nIt was at ${str(payload, 'previousVenueName')}, ${when(str(payload, 'previousStartsAt'))}.` : '')
+          + '\n\nYour booking stands. If you can no longer make it, withdraw in the app.',
+      };
+    }
 
     case 'SLOT_CANCELLED':
       return {

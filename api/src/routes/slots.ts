@@ -11,6 +11,7 @@ import type { PlayerDoc, SlotDoc } from '../domain/types.js';
 export function slotSummary(slot: SlotDoc) {
   return {
     id: slot.id,
+    venueId: slot.venueId,
     venueName: slot.venueName,
     startsAt: slot.startsAt,
     endsAt: slot.endsAt,

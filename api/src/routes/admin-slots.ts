@@ -6,7 +6,8 @@ import { json, problem, route, type HttpRequest, type HttpResponseInit } from '.
 import { queueEmail } from '../infra/email.js';
 import { capacityOf, validateSlotConfig } from '../domain/rules.js';
 import { confirmedOf, isLive } from '../domain/booking.js';
-import { loadPlayers } from '../services/slotService.js';
+import { loadPlayers, mutateSlot } from '../services/slotService.js';
+import { applySlotEdit, movedSession, type SlotChanges } from '../domain/slotEdit.js';
 import { slotDetailFor } from './slots.js';
 import type { SlotDoc } from '../domain/types.js';
 
@@ -41,6 +42,7 @@ export async function createSlot(req: HttpRequest): Promise<HttpResponseInit> {
   if (!startsAtDate) return problem(400, 'startsAt is not a valid date');
   const endsAtDate = parseDate(body.endsAt);
   if (!endsAtDate) return problem(400, 'endsAt is not a valid date');
+  if (endsAtDate <= startsAtDate) return problem(400, 'the session must end after it starts');
 
   const venue = await getVenue(body.venueId);
   if (!venue) return problem(404, 'venue not found');
@@ -83,64 +85,72 @@ export async function createSlot(req: HttpRequest): Promise<HttpResponseInit> {
 export async function editSlot(req: HttpRequest): Promise<HttpResponseInit> {
   const auth = await requireAdmin(req);
   if ('response' in auth) return auth.response;
-  const who = auth.player;
 
   const body = (await req.json().catch(() => null)) as {
-    courtCount?: number; maxPerCourt?: number; minPerCourt?: number;
-    startsAt?: string; endsAt?: string; free?: unknown;
+    venueId?: unknown; courtCount?: unknown; maxPerCourt?: unknown; minPerCourt?: unknown;
+    startsAt?: unknown; endsAt?: unknown; free?: unknown;
   } | null;
-  if (!body) return problem(400, 'nothing to change');
+  if (!body || typeof body !== 'object') return problem(400, 'nothing to change');
   if (body.free !== undefined && typeof body.free !== 'boolean') return problem(400, 'free must be true or false');
+  for (const key of ['courtCount', 'maxPerCourt', 'minPerCourt'] as const) {
+    if (body[key] !== undefined && typeof body[key] !== 'number') return problem(400, `${key} must be a number`);
+  }
 
-  let startsAtIso: string | undefined;
-  if (body.startsAt !== undefined) {
-    const parsed = parseDate(body.startsAt);
-    if (!parsed) return problem(400, 'startsAt is not a valid date');
-    startsAtIso = parsed.toISOString();
+  const changes: SlotChanges = {};
+  for (const key of ['startsAt', 'endsAt'] as const) {
+    if (body[key] === undefined) continue;
+    const parsed = typeof body[key] === 'string' ? parseDate(body[key]) : null;
+    if (!parsed) return problem(400, `${key} is not a valid date`);
+    changes[key] = parsed.toISOString();
   }
-  let endsAtIso: string | undefined;
-  if (body.endsAt !== undefined) {
-    const parsed = parseDate(body.endsAt);
-    if (!parsed) return problem(400, 'endsAt is not a valid date');
-    endsAtIso = parsed.toISOString();
+  if (body.venueId !== undefined) {
+    const venue = typeof body.venueId === 'string' ? await getVenue(body.venueId) : null;
+    if (!venue) return problem(404, 'venue not found');
+    changes.venueId = venue.id;
+    changes.venueName = venue.name;
   }
+  if (body.courtCount !== undefined) changes.courtCount = body.courtCount as number;
+  if (body.maxPerCourt !== undefined) changes.maxPerCourt = body.maxPerCourt as number;
+  if (body.minPerCourt !== undefined) changes.minPerCourt = body.minPerCourt as number;
+  if (body.free !== undefined) changes.free = body.free;
 
   try {
-    // Read-mutate-write on the locked row: a booking, withdrawal or roster
-    // action landing between our read and our write must not be clobbered.
-    const written = await transaction(async (conn): Promise<{ doc: SlotDoc } | { error: string }> => {
-      const doc = await readSlot(req.params.id ?? '', conn, true);
-      if (!doc) return { error: 'not found' };
+    // Through mutateSlot, like a booking: the row is locked while the edit is
+    // applied, and the slot is reconciled afterwards — more courts or seats
+    // fill from the waiting list, and the courts are re-grouped.
+    let before: SlotDoc | null = null;
+    const now = new Date();
+    const result = await mutateSlot(req.params.id ?? '', (slot) => {
+      before = slot;
+      return applySlotEdit(slot, changes, now);
+    }, {}, now);
+    if ('error' in result) {
+      return result.error === 'slot not found' ? problem(404, result.error) : problem(400, result.error);
+    }
 
-      const config = {
-        courtCount: body.courtCount ?? doc.courtCount,
-        maxPerCourt: body.maxPerCourt ?? doc.maxPerCourt,
-        minPerCourt: body.minPerCourt ?? doc.minPerCourt,
-      };
-      const errors = validateSlotConfig(config);
-      if (errors.length > 0) return { error: errors.join('; ') };
-
-      const next: SlotDoc = {
-        ...doc,
-        ...config,
-        ...(startsAtIso ? { startsAt: startsAtIso } : {}),
-        ...(endsAtIso ? { endsAt: endsAtIso } : {}),
-        ...(typeof body.free === 'boolean' ? { free: body.free } : {}),
-      };
-      await writeSlot(next, conn);
-      return { doc: next };
-    });
-
-    if ('error' in written) {
-      return written.error === 'not found' ? problem(404, 'slot not found') : problem(400, written.error);
+    // Everyone with a place — confirmed or waiting — is told when and where
+    // the session has moved to. Courts are not mentioned: before the cutoff
+    // they are provisional, and after it reconcile's own emails cover them.
+    const after = result.slot;
+    if (before !== null && movedSession(before, after)) {
+      const was = before as SlotDoc;
+      const players = await loadPlayers(after.bookings.filter(isLive).map((b) => b.playerId));
+      for (const booking of after.bookings) {
+        if (!isLive(booking)) continue;
+        const player = players.get(booking.playerId);
+        if (!player) continue;
+        await queueEmail(player.email, 'SLOT_UPDATED', {
+          venueName: after.venueName, startsAt: after.startsAt, endsAt: after.endsAt,
+          previousVenueName: was.venueName, previousStartsAt: was.startsAt,
+        });
+      }
     }
 
     // An edit never evicts anyone; it can leave the roster above capacity, which
-    // simply stops further bookings until withdrawals bring it back down. The
-    // overage is computed from the document actually written, not the pre-read one.
+    // simply stops further bookings until withdrawals bring it back down.
     return json(200, {
-      slot: written.doc,
-      overCapacity: Math.max(0, confirmedOf(written.doc).length - capacityOf(written.doc)),
+      slot: after,
+      overCapacity: Math.max(0, confirmedOf(after).length - capacityOf(after)),
     });
   } catch (error) {
     if (error instanceof ConflictExhausted) return problem(409, error.message);

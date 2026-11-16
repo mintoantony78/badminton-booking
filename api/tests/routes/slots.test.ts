@@ -66,7 +66,7 @@ const players = new Map(['a', 'b', 'c', 'w'].map((id) => [id, player(id)]));
 describe('slotSummary', () => {
   it('counts live bookings and exposes the derived capacity and cutoff', () => {
     expect(slotSummary(slot)).toEqual({
-      id: 's1', venueName: 'Venue A',
+      id: 's1', venueId: 'venue-a', venueName: 'Venue A',
       startsAt: '2026-09-08T18:00:00.000Z', endsAt: '2026-09-08T20:00:00.000Z',
       capacity: 10, confirmed: 3, waiting: 1, status: 'ALLOCATED',
       cutoffAt: '2026-09-07T18:00:00.000Z',
