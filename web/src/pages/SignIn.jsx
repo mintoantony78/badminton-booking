@@ -7,6 +7,12 @@ const MESSAGES = {
   expired: 'That link has expired or was already used. Ask for a new one.',
 };
 
+// The local demo writes mail to files instead of sending it, so it says where
+// to look. A real site sends the email, and must not claim otherwise.
+const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+const SENT_TEXT = 'If that address is registered, a sign-in link is on its way — check your email.'
+  + (LOCAL ? ' In the local demo it is saved under api/.local/mail/ instead of being sent.' : '');
+
 export function SignInPage() {
   const [params] = useSearchParams();
   const error = params.get('error');
@@ -19,11 +25,7 @@ export function SignInPage() {
     event.preventDefault();
     try {
       await post('/auth/request-link', { email });
-      setStatus({
-        cls: 'muted',
-        text: 'If that address is registered, a sign-in link is on its way. '
-          + 'In this demo it is printed in the API terminal and saved under api/.local/mail/.',
-      });
+      setStatus({ cls: 'muted', text: SENT_TEXT });
     } catch (e) {
       setStatus({ cls: 'error', text: failed(e) });
     }

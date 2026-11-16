@@ -131,6 +131,7 @@ export async function dispatchOutbox(limit = 50): Promise<{ sent: number; failed
     try {
       await transmit(row.to_address, row.template, payload);
     } catch (error) {
+      console.error(`dispatchOutbox: could not send ${row.template} to ${row.to_address} (attempt ${row.attempts + 1}):`, error);
       await run(
         "UPDATE outbox SET status = 'FAILED', attempts = attempts + 1, last_error = ? WHERE id = ?",
         [String(error), row.id],
