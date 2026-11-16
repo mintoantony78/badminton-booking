@@ -1,0 +1,13 @@
+{
+  "name": "badminton-court-booking-mysql",
+  "private": true,
+  "type": "module",
+  "description": "Badminton court booking — Express + MySQL API with a React front end",
+  "scripts": {
+    "demo": "node scripts/demo.mjs",
+    "tick": "node scripts/tick.mjs"
+  },
+  "engines": {
+    "node": ">=20.6"
+  }
+}

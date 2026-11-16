@@ -17,6 +17,32 @@ Design: `docs/superpowers/specs/2026-09-04-badminton-booking-design.md`
 (written for the Cosmos version — the behaviour it specifies still holds;
 the storage sections are superseded by `api/db/schema.sql`).
 
+## Quick start: the demo in one command
+
+With **Docker Desktop running** and **Node 20.6+** installed, from the
+repository root:
+
+```
+npm run demo
+```
+
+That starts MySQL, installs dependencies (first run only), creates the
+tables, loads the demo data, builds the React app, starts the server at
+http://localhost:4280, opens your browser signed in as the club admin, and
+prints a one-click sign-in link for every demo member. Ctrl+C stops it.
+
+| Command | What it does |
+|---|---|
+| `npm run demo` | Start everything and reset the demo data |
+| `npm run demo -- --keep-data` | Start everything, keeping what is already in the database |
+| `npm run demo -- --fresh` | Delete the database first (also clears sign-in rate limits) |
+| `npm run demo -- --no-open` | Don't open a browser |
+| `npm run tick` | Run the cutoff job now — delivers queued email to `api/.local/mail/` |
+
+The one-click links use a random key that lasts only while that demo runs.
+The sections below describe each step the script automates, for running the
+pieces yourself.
+
 ## Repository layout
 
 ```
