@@ -20,17 +20,14 @@ import './routes/billing.js';
 import './routes/cron.js';
 
 /**
- * The built React app: WEB_DIR if set, else `web/dist` beside `api/` (from
- * src/ under tsx, or dist/src/ once the API is built). Null until
- * `npm run build` has been run in web/ — the API still works without it.
+ * The built React app: WEB_DIR if set, else api/public, which `npm run build`
+ * in web/ writes and which is committed so the api folder deploys on its own.
+ * Null only if both are missing — the API still works without it.
  */
 function webDir(): string | null {
   if (process.env.WEB_DIR) return process.env.WEB_DIR;
-  const here = fileURLToPath(new URL('.', import.meta.url));
-  for (const candidate of [join(here, '..', '..', 'web', 'dist'), join(here, '..', '..', '..', 'web', 'dist')]) {
-    if (existsSync(join(candidate, 'index.html'))) return candidate;
-  }
-  return null;
+  const candidate = fileURLToPath(new URL('../public', import.meta.url));
+  return existsSync(join(candidate, 'index.html')) ? candidate : null;
 }
 
 function adapt(handler: Handler) {
@@ -99,7 +96,7 @@ export function createApp(): express.Express {
   // gets index.html — what the original navigationFallback did.
   const web = webDir();
   if (!web) {
-    console.warn('web/dist not found — serving the API only. Run `npm run build` in web/, or use `npm run dev` there.');
+    console.warn('api/public not found — serving the API only. Build the React app with `npm run build` in web/.');
   } else {
     // Vite fingerprints everything under assets/, so those may be cached for good.
     app.use('/assets', express.static(join(web, 'assets'), { immutable: true, maxAge: '1y' }));

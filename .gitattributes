@@ -1,0 +1,2 @@
+# The committed React build is generated output: never rewrite its line endings.
+api/public/** -text

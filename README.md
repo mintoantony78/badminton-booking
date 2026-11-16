@@ -57,8 +57,10 @@ pieces yourself.
   src/main.ts        Starts the server (and optionally the hourly tick).
   db/schema.sql      The whole MySQL schema (idempotent).
   scripts/           migrate, seed, manage-account.
-/web                 The React app (Vite). `npm run build` → web/dist,
-                     which the API serves; `npm run dev` for hot reload.
+  server.js          The entry file: loads api/.env and starts the server.
+  public/            The built React app, committed (see web/).
+/web                 The React app's source (Vite). `npm run build` writes
+                     it into api/public; `npm run dev` for hot reload.
   src/main.jsx       Entry point: router and app shell.
   src/App.jsx        Header, nav drawer, session, top-level routes.
   src/pages/         One component per screen; admin/ for the admin area.
@@ -66,7 +68,7 @@ pieces yourself.
                      statement, history table, page gate.
   src/lib/           API client, data hooks, dates and money helpers.
   src/style.css      All the styling (unchanged from the original).
-Dockerfile           One image for API + web app.
+Dockerfile           One image: the api folder and its dependencies.
 docker-compose.yml   Local MySQL 8.4.
 .github/workflows/
   ci.yml       Type-check, unit tests, and integration tests against MySQL.
@@ -143,15 +145,12 @@ end — so the demo shows real dues.
 
 ### Run it
 
-Build the web app once, then start the API, which serves both:
+The React app is already built (in `api/public`), so starting the API is
+enough:
 
 ```
-cd web
-npm ci
-npm run build        # writes web/dist
-
-cd ../api
-npm run dev          # tsx, restarts on API changes
+cd api
+npm run dev          # restarts on API changes
 ```
 
 Open **http://localhost:4280** — the API under `/api`, the React app at
@@ -170,9 +169,10 @@ Use http://localhost:5173 while you do. Sign-in links point at
 restart the API) for a magic link to land you back in the Vite app; the
 session cookie is shared between the two ports either way.
 
-For a production-style run: `npm run build` in both folders, then
-`npm start` in `api/`, with the environment variables set some other way —
-see *Deploying* below.
+When you are done, run `npm run build` in `web/` and **commit the updated
+`api/public`** — that is what gets deployed. CI fails if you forget.
+
+For a production-style run: `npm start` in `api/` — see *Deploying* below.
 
 ### Signing in and reading mail
 
@@ -614,7 +614,7 @@ payments make it up whatever the rates.
   `docker ps` to show `badminton-mysql` as `(healthy)`. If something else
   already holds port 3306 (another MySQL, say), stop it or change the port
   mapping in `docker-compose.yml` and `MYSQL_PORT` in `api/.env` to match.
-- **http://localhost:4280 says "Cannot GET /"** — `web/dist` does not exist yet. Run
+- **http://localhost:4280 says "Cannot GET /"** — `api/public` is missing. Run
   `npm run build` in `web/` (the API logs a warning about this at start-up).
 - **"Cannot reach the API" fills the page** — the server has stopped.
   Restart `npm run dev` and click **Retry**; the session lives in a cookie,
@@ -652,25 +652,46 @@ docker exec -i badminton-mysql mysql -uroot -plocal-root-password < api/db/init/
 ```
 
 CI (`.github/workflows/ci.yml`) runs the type-check and both suites on every
-push and pull request, with MySQL as a service container.
+push and pull request, with MySQL as a service container. It also rebuilds
+the React app and fails if the committed `api/public` does not match.
 
 ## Deploying
 
-The app is one Node process plus one MySQL database, so it runs on any Node
-host (a VPS, Render, Railway, Fly.io, Azure App Service, …) or as a container
-built from the `Dockerfile`:
+**Deploy the `api` folder — it is the whole site.** It holds the API, the
+built React app (`api/public`) and the entry file, and needs no build step:
 
-```
-docker build -t badminton .
-docker run --env-file api/.env -p 8080:8080 badminton
-```
+| Setting | Value |
+|---|---|
+| Application root | `api` (the folder itself, if you upload only its contents) |
+| Startup / entry file | `server.js` |
+| Start command, if asked | `npm start` (runs `node server.js`) |
+| Install command | `npm install` (or `npm ci --omit=dev`) |
+| Build command | none |
+| Node.js version | 20.6 or newer |
+
+`server.js` reads settings from `api/.env` if the file is there, and from
+the host's environment variables otherwise; when both set something, the
+environment variable wins. So either upload an `api/.env` (start from
+`api/.env.example` and the table under *Environment variables*) or enter the same settings in your
+host's control panel. Do not deploy `web/` — it is only the source of
+`api/public`.
 
 1. Create a MySQL 8 database (most managed MySQL services work; MariaDB 10.6+
    should too, but is not tested).
 2. Run the migration against it once, and again after any upgrade that adds
-   tables: `npm run migrate` from `api/` with the variables below set (or
-   `docker run --rm --env-file … badminton node --import tsx scripts/migrate.ts`).
-3. Start the server with the variables below.
+   tables: `npm run migrate` in the deployed `api` folder (most hosts with
+   a terminal or "run script" button can do this), or import
+   `api/db/schema.sql` with phpMyAdmin or any MySQL client — it is the whole
+   schema, safe to re-run.
+3. Start the app.
+
+Or as a container, from the repository root:
+
+```
+docker build -t badminton .
+docker run --env-file api/.env -p 8080:8080 badminton
+docker run --rm --env-file api/.env badminton npm run migrate
+```
 4. Schedule the cutoff tick hourly: either set `TICK_INTERVAL_MINUTES=60` on
    the server, or enable the `schedule:` block in `.github/workflows/cutoff.yml`
    with the `PUBLIC_BASE_URL` and `CRON_SECRET` repository secrets set. Running
@@ -695,7 +716,7 @@ docker run --env-file api/.env -p 8080:8080 badminton
 | `BREVO_API_KEY` / `BREVO_SENDER` | Send mail through Brevo when SMTP is not configured |
 | `EMAIL_TRANSPORT` | `console` for local demos only: write mail to `api/.local/mail/` instead of sending |
 | `LOCAL_DEV` | `1` only for plain-HTTP local runs (drops the cookie's `Secure` flag) |
-| `WEB_DIR` | Override where the built web app is served from (default `web/dist`; the Docker image sets it) |
+| `WEB_DIR` | Override where the built web app is served from (default `api/public`) |
 | `DEV_AUTH_KEY` | Demo only — **never in production**. Enables `GET /api/auth/dev-login?email=…&key=…`, a standing sign-in link |
 
 ## Accounts from the command line

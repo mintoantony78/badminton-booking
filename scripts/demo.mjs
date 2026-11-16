@@ -164,11 +164,12 @@ if (keepData) {
 
 step('Building the React app');
 run('npm', ['run', '--silent', 'build'], WEB, 'Building the web app');
-ok('Built web/dist');
+ok('Built api/public');
 
 step('Starting the server');
 const devKey = randomBytes(12).toString('hex');
-const server = spawn(process.execPath, ['--env-file=.env', '--import', 'tsx', 'src/main.ts'], {
+// server.js, the same entry file a host starts, so the demo exercises it too.
+const server = spawn(process.execPath, ['server.js'], {
   cwd: API,
   stdio: ['ignore', 'pipe', 'pipe'],
   env: {
