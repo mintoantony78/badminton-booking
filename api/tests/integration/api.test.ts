@@ -279,6 +279,44 @@ describe('admin', () => {
       .toMatchObject({ confirmed: 6, capacity: 20, courtCount: 4, courtsReleased: 0 });
   });
 
+  it('edits everything about a slot: more courts fill from the waiting list, and booked players hear of a move', async () => {
+    const slot = await makeSlot({ courtCount: 1, maxPerCourt: 4 });
+    for (const name of ['bo', 'cleo', 'dev', 'eze', 'fay', 'gus']) await call('POST', `/slots/${slot.id}/book`, name);
+    expect((await call('GET', `/manage/slots/${slot.id}/roster`, 'admin')).body).toMatchObject({ confirmed: 4, capacity: 4 });
+
+    await saveVenue({ id: 'venue-b', name: 'Hall B', defaultCourtCount: 3 });
+    const startsAt = new Date(Date.parse(slot.startsAt) + 3_600_000).toISOString();
+    const endsAt = new Date(Date.parse(slot.endsAt) + 5_400_000).toISOString();
+    const before = await outboxCount('SLOT_UPDATED');
+    const edit = await call('PATCH', `/manage/slots/${slot.id}`, 'admin', {
+      venueId: 'venue-b', startsAt, endsAt, courtCount: 2, maxPerCourt: 5, minPerCourt: 3,
+    });
+    expect(edit.status).toBe(200);
+    expect(edit.body.slot).toMatchObject({ venueId: 'venue-b', venueName: 'Hall B', startsAt, endsAt, courtCount: 2, maxPerCourt: 5, minPerCourt: 3 });
+
+    // Capacity went from 4 to 10, so both waiting players are now confirmed.
+    const roster = (await call('GET', `/manage/slots/${slot.id}/roster`, 'admin')).body;
+    expect(roster).toMatchObject({ confirmed: 6, capacity: 10, waiting: 0 });
+    // Everyone with a place hears about the new time and venue.
+    expect(await outboxCount('SLOT_UPDATED')).toBe(before + 6);
+
+    expect((await call('PATCH', `/manage/slots/${slot.id}`, 'admin', { endsAt: startsAt })).body)
+      .toEqual({ error: 'the session must end after it starts' });
+    expect((await call('PATCH', `/manage/slots/${slot.id}`, 'admin', { venueId: 'no-such-venue' })).status).toBe(404);
+    expect((await call('PATCH', `/manage/slots/${slot.id}`, 'bo', { courtCount: 3 })).status).toBe(403);
+
+    // A cancelled session keeps its record; only free/charged can change.
+    await call('DELETE', `/manage/slots/${slot.id}`, 'admin');
+    expect((await call('PATCH', `/manage/slots/${slot.id}`, 'admin', { courtCount: 3 })).status).toBe(400);
+    expect((await call('PATCH', `/manage/slots/${slot.id}`, 'admin', { free: true })).body.slot.free).toBe(true);
+  });
+
+  it('refuses to create a slot that ends before it starts', async () => {
+    const startsAt = bookableStart(0.7);
+    const created = await call('POST', '/manage/slots', 'admin', { venueId: 'venue-a', startsAt, endsAt: startsAt });
+    expect(created).toEqual({ status: 400, body: { error: 'the session must end after it starts' } });
+  });
+
   it('creates, edits and cancels slots, refusing a duplicate', async () => {
     const startsAt = bookableStart(0.5);
     const endsAt = new Date(Date.parse(startsAt) + 7_200_000).toISOString();
