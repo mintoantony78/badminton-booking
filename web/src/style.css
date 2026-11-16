@@ -1285,6 +1285,19 @@ input[type="checkbox"] {
      together the way a title beside its menu button normally reads. */
   header { justify-content: flex-start; }
 
+  /* No frosted glass on the header here, and this is load-bearing: an element
+     with backdrop-filter becomes the containing block for its position: fixed
+     descendants. With it, the drawer and backdrop below were fixed to the
+     header, not the screen — the closed drawer sat just past the page's right
+     edge, where a phone could scroll to it (making the page wider than the
+     screen, which threw popups off too), and the backdrop covered only the
+     header. A near-opaque fill keeps the same look. */
+  header {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: rgba(9, 13, 32, 0.96);
+  }
+
   /* #nav specifically, never the bare `nav` element: the admin section has
      its own <nav class="subnav"> for Members/Slots/Venues/Rates/History,
      rendered inline in the page (see the mobile dropdown further down). A
@@ -1308,10 +1321,17 @@ input[type="checkbox"] {
     box-shadow: var(--shadow);
     overflow-y: auto;
     transform: translateX(100%);
-    transition: transform 0.25s ease;
+    /* Hidden, not just moved aside: a closed drawer must not be reachable by
+       Tab or a screen reader. Visibility waits for the slide-out to finish. */
+    visibility: hidden;
+    transition: transform 0.25s ease, visibility 0s linear 0.25s;
   }
 
-  body.nav-open #nav { transform: translateX(0); }
+  body.nav-open #nav {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform 0.25s ease, visibility 0s;
+  }
 
   #nav a, #nav button {
     justify-content: flex-start;
