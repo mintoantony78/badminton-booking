@@ -1,2 +1,6 @@
-# The committed React build is generated output: never rewrite its line endings.
+# The React app is built on Windows and Linux alike and the result is
+# committed (api/public), so its source must have the same line endings
+# everywhere or the two builds differ. And the build itself is generated
+# output: git must never rewrite it.
+web/** text=auto eol=lf
 api/public/** -text
