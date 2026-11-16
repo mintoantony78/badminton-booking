@@ -115,12 +115,16 @@ export async function issueMagicLink(email: string, baseUrl: string): Promise<vo
   try {
     // Fast path: the player is waiting, so try to get the link to them in seconds.
     await sendNow(player.email, 'MAGIC_LINK', payload);
-  } catch {
+  } catch (error) {
     // A mail outage must not surface as an exception here — requestLink always
     // returns 200 regardless of membership, and a known address throwing while an
     // unknown one doesn't would make that observable. Fall back to the outbox so
     // the scheduled tick retries delivery; the token's 15-minute expiry still
     // applies, so a late link may have expired, which is acceptable.
+    //
+    // But it must reach the server log: the visitor is told nothing, so this
+    // line is the only place a misconfigured mail server shows up at all.
+    console.error(`sign-in link to ${player.email} could not be sent now; queued for retry:`, error);
     await queueEmail(player.email, 'MAGIC_LINK', payload);
   }
 }
