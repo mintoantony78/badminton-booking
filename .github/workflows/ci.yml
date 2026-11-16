@@ -37,9 +37,18 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
+      # api/public is committed so the api folder deploys on its own; a
+      # rebuild that changes it means someone changed web/ without rebuilding.
+      - name: Check the committed React build is up to date
+        run: |
+          git add --intent-to-add api/public
+          git diff --exit-code --stat -- api/public || {
+            echo "::error::api/public is out of date — run 'npm run build' in web/ and commit the result."
+            exit 1
+          }
       - run: npm ci
         working-directory: api
-      - run: npx tsc --noEmit
+      - run: npm run typecheck
         working-directory: api
       - run: npm test
         working-directory: api

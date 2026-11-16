@@ -1,22 +1,13 @@
-# One image serves both the API and the React app. Configure it entirely
-# through environment variables (see api/.env.example); run the migration once
-# against the database before first start, e.g.
-#   docker run --rm --env-file api/.env badminton node --import tsx scripts/migrate.ts
-
-FROM node:20-alpine AS web
-WORKDIR /app/web
-COPY web/package.json web/package-lock.json ./
-RUN npm ci
-COPY web/ ./
-RUN npm run build
-
+# The api folder is the whole site — the API and the committed React build in
+# api/public — so the image is just that folder and its runtime dependencies.
+# Configure it with environment variables (see api/.env.example), and run the
+# migration once against the database before first start:
+#   docker run --rm --env-file api/.env badminton npm run migrate
 FROM node:20-alpine
-WORKDIR /app/api
+WORKDIR /app
 COPY api/package.json api/package-lock.json ./
-RUN npm ci
+RUN npm ci --omit=dev
 COPY api/ ./
-RUN npm run build && npm prune --omit=dev && npm install --no-save tsx
-COPY --from=web /app/web/dist /app/web/dist
-ENV NODE_ENV=production PORT=8080 WEB_DIR=/app/web/dist
+ENV NODE_ENV=production PORT=8080
 EXPOSE 8080
-CMD ["node", "dist/src/main.js"]
+CMD ["node", "server.js"]
