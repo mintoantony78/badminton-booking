@@ -2,15 +2,17 @@ import { toSqlTime, transaction } from '../infra/db.js';
 import { findSlots, readSlot, writeSlot } from '../infra/slots.js';
 import { dispatchOutbox, queueEmail } from '../infra/email.js';
 import { cutoffAt } from '../domain/rules.js';
+import { loadBookingRules } from '../infra/settings.js';
 import { isLive } from '../domain/booking.js';
 import { mutateSlot, loadPlayers } from './slotService.js';
 import { adminEmails, sweepExpiredAuth } from './playerService.js';
 import type { SlotDoc } from '../domain/types.js';
 
-/** OPEN slots whose cutoff has passed but which have not been allocated yet. */
+/** OPEN slots whose cutoff (Admin → Settings) has passed but which have not been settled yet. */
 export async function dueForCutoff(now: Date): Promise<SlotDoc[]> {
+  const rules = await loadBookingRules();
   const open = await findSlots("s.status = 'OPEN' AND s.ends_at >= ?", [toSqlTime(now.toISOString())]);
-  return open.filter((slot) => now.getTime() >= new Date(cutoffAt(slot)).getTime());
+  return open.filter((slot) => now.getTime() >= new Date(cutoffAt(slot, rules)).getTime());
 }
 
 export async function finishedSlots(now: Date): Promise<SlotDoc[]> {

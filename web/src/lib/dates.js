@@ -72,3 +72,15 @@ export function timeRange(startsAt, endsAt) {
   const opts = { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' };
   return `${new Date(startsAt).toLocaleTimeString('en-GB', opts)}–${new Date(endsAt).toLocaleTimeString('en-GB', opts)}`;
 }
+
+/** When a slot opens: 'Sun 29 Nov', with the time added when it is not midnight ('Sun 29 Nov, 09:00'). */
+export function opensLabel(iso) {
+  const time = new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit' });
+  return time === '00:00' ? shortDate(iso) : `${shortDate(iso)}, ${time}`;
+}
+
+/** How many hours before its start a slot closes for booking (Admin → Settings), from the slot itself. */
+export const closeHoursOf = (slot) => Math.round((Date.parse(slot.startsAt) - Date.parse(slot.cutoffAt)) / 3_600_000);
+
+/** '24 hours', '1 hour'. */
+export const hoursText = (n) => `${n} hour${n === 1 ? '' : 's'}`;

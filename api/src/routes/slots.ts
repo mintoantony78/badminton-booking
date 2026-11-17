@@ -3,12 +3,13 @@ import { findSlots, HAS_PLAYER, readSlot } from '../infra/slots.js';
 import { requireApproved } from '../infra/auth.js';
 import { json, problem, route, type HttpRequest, type HttpResponseInit } from '../infra/http.js';
 import { capacityOf, cutoffAt, opensAt } from '../domain/rules.js';
-import { addDays, londonDay, weekOf } from '../domain/week.js';
+import { DEFAULT_BOOKING_RULES, memberHorizon, type BookingRules } from '../domain/bookingRules.js';
+import { loadBookingRules } from '../infra/settings.js';
 import { confirmedOf, isLive, waitlistOf, waitlistPosition } from '../domain/booking.js';
 import { loadPlayers } from '../services/slotService.js';
 import type { PlayerDoc, SlotDoc } from '../domain/types.js';
 
-export function slotSummary(slot: SlotDoc) {
+export function slotSummary(slot: SlotDoc, rules: BookingRules = DEFAULT_BOOKING_RULES) {
   return {
     id: slot.id,
     venueId: slot.venueId,
@@ -19,26 +20,19 @@ export function slotSummary(slot: SlotDoc) {
     confirmed: confirmedOf(slot).length,
     waiting: waitlistOf(slot).length,
     status: slot.status,
-    cutoffAt: cutoffAt(slot),
-    opensAt: opensAt(slot),
+    cutoffAt: cutoffAt(slot, rules),
+    opensAt: opensAt(slot, rules),
   };
 }
 
 /**
- * The two weeks a member may look at: the one in progress and the one after
- * it. Nothing further out is theirs to plan around — next week's slots cannot
- * even be booked until the Friday before it starts — and an admin needs the
- * rest of the calendar to run the club, so the limit is theirs alone.
+ * How far ahead a member may look: to the end of the window the next weekly
+ * release will open (Admin → Settings). Slots in it that have not opened yet
+ * say when they will; nothing further out is theirs to plan around. An admin
+ * needs the rest of the calendar to run the club, so the limit is theirs alone.
  */
-export function visibleWeeks(now: Date): { from: string; to: string } {
-  const { start } = weekOf(now);
-  return { from: start, to: addDays(start, 13) };
-}
-
-export function withinVisibleWeeks(slot: Pick<SlotDoc, 'startsAt'>, now: Date): boolean {
-  const day = londonDay(new Date(slot.startsAt));
-  const { from, to } = visibleWeeks(now);
-  return day >= from && day <= to;
+export function withinMemberHorizon(slot: Pick<SlotDoc, 'startsAt'>, now: Date, rules: BookingRules): boolean {
+  return Date.parse(slot.startsAt) < memberHorizon(now, rules).getTime();
 }
 
 export interface CourtMate { name: string; rank: number | null }
@@ -74,12 +68,13 @@ export function slotDetailFor(
   viewer: PlayerDoc,
   players: Map<string, PlayerDoc>,
   includeRoster: boolean,
+  rules: BookingRules = DEFAULT_BOOKING_RULES,
 ) {
   const mine = slot.bookings.find((b) => b.playerId === viewer.id && isLive(b));
   const mates = matesOn(slot, viewer.id, mine?.court ?? null, players);
 
   const base = {
-    ...slotSummary(slot),
+    ...slotSummary(slot, rules),
     courtCount: slot.courtCount,
     maxPerCourt: slot.maxPerCourt,
     minPerCourt: slot.minPerCourt,
@@ -127,13 +122,20 @@ export async function listSlots(req: HttpRequest): Promise<HttpResponseInit> {
   const now = new Date();
   const resources = await findSlots("s.ends_at >= ? AND s.status != 'CANCELLED'", [toSqlTime(now.toISOString())]);
 
-  // The week window is applied here rather than in the query: the boundary is a
-  // London date, and the stored times are instants, so the two only line up
-  // through the calendar conversion in domain/week.
+  // The release window is applied here rather than in the query: it is worked
+  // out on the London calendar, which the stored instants only meet through
+  // domain/week.
+  const rules = await loadBookingRules();
   const isAdmin = auth.player.isAdmin && auth.player.status === 'APPROVED';
-  const visible = isAdmin ? resources : resources.filter((s) => withinVisibleWeeks(s, now));
+  const horizon = memberHorizon(now, rules);
+  const visible = isAdmin ? resources : resources.filter((s) => withinMemberHorizon(s, now, rules));
 
-  return json(200, { slots: visible.map(slotSummary) });
+  // visibleUntil tells the page how far its week arrows may go; null for an
+  // admin, who may step through the whole calendar.
+  return json(200, {
+    slots: visible.map((slot) => slotSummary(slot, rules)),
+    visibleUntil: isAdmin ? null : horizon.toISOString(),
+  });
 }
 
 /** Approved members only, for the reason given on listSlots above. */
@@ -154,7 +156,7 @@ export async function getSlot(req: HttpRequest): Promise<HttpResponseInit> {
   const includeRoster = who.isAdmin && who.status === 'APPROVED';
 
   const players = await loadPlayers(slot.bookings.map((b) => b.playerId));
-  return json(200, slotDetailFor(slot, who, players, includeRoster));
+  return json(200, slotDetailFor(slot, who, players, includeRoster, await loadBookingRules()));
 }
 
 export async function myBookings(req: HttpRequest): Promise<HttpResponseInit> {
@@ -163,6 +165,7 @@ export async function myBookings(req: HttpRequest): Promise<HttpResponseInit> {
   const who = auth.player;
 
   const resources = await findSlots(`s.ends_at >= ? AND ${HAS_PLAYER}`, [toSqlTime(new Date().toISOString()), who.id]);
+  const rules = await loadBookingRules();
 
   const rows = resources
     .map((slot) => ({
@@ -183,7 +186,7 @@ export async function myBookings(req: HttpRequest): Promise<HttpResponseInit> {
   const players = await loadPlayers(mateIds);
 
   const mine = rows.map((row) => ({
-    ...slotSummary(row.slot),
+    ...slotSummary(row.slot, rules),
     yourStatus: row.booking!.status,
     yourCourt: row.booking!.court,
     courtMates: matesOn(row.slot, who.id, row.booking!.court, players),

@@ -1,4 +1,5 @@
-import { capacityOf, isAfterCutoff, isBeforeOpen, opensOnLabel } from './rules.js';
+import { capacityOf, closeHoursText, isAfterCutoff, isBeforeOpen, opensOnLabel } from './rules.js';
+import { DEFAULT_BOOKING_RULES, type BookingRules } from './bookingRules.js';
 import { allocate, MAX_PINS_ERROR } from './allocation.js';
 import { choosePromotions } from './promotion.js';
 import type { AllocPlayer, BookingEntry, SlotDoc } from './types.js';
@@ -43,6 +44,8 @@ export interface BookingOptions {
    * a full slot's waiting list all still apply.
    */
   byAdmin?: boolean;
+  /** The club's booking window (Admin → Settings); the long-standing default if absent. */
+  rules?: BookingRules;
 }
 
 export function applyBooking(
@@ -53,14 +56,16 @@ export function applyBooking(
 ): { slot: SlotDoc; status: 'CONFIRMED' | 'WAITLISTED' } | { error: string } {
   if (slot.status === 'CANCELLED') return { error: 'this slot has been cancelled' };
   if (slot.status === 'COMPLETED') return { error: 'this slot has already taken place' };
-  // Both ends of the window, in the order they arrive: a slot opens with its
-  // week and closes a day before it starts. Neither binds an admin.
+  // Both ends of the window, in the order they arrive: a slot opens in its
+  // weekly release and closes a set number of hours before it starts. Neither
+  // binds an admin.
+  const rules = options.rules ?? DEFAULT_BOOKING_RULES;
   if (!options.byAdmin) {
-    if (isBeforeOpen(slot, now)) {
-      return { error: `bookings for that week open on ${opensOnLabel(slot)}` };
+    if (isBeforeOpen(slot, now, rules)) {
+      return { error: `booking for this slot opens on ${opensOnLabel(slot, rules)}` };
     }
-    if (isAfterCutoff(slot, now)) {
-      return { error: 'bookings closed 24 hours before the start time' };
+    if (isAfterCutoff(slot, now, rules)) {
+      return { error: `bookings closed ${closeHoursText(rules)} before the start time` };
     }
   }
   if (slot.bookings.some((b) => b.playerId === playerId && isLive(b))) {
@@ -80,10 +85,12 @@ export function applyBooking(
   return { slot: replaceBookings(slot, [...slot.bookings, entry]), status };
 }
 
-export function applyWithdrawal(slot: SlotDoc, playerId: string, now: Date): TransitionResult {
+export function applyWithdrawal(
+  slot: SlotDoc, playerId: string, now: Date, rules: BookingRules = DEFAULT_BOOKING_RULES,
+): TransitionResult {
   if (slot.status === 'CANCELLED') return { error: 'this slot has been cancelled' };
-  if (isAfterCutoff(slot, now)) {
-    return { error: 'withdrawals close 24 hours before the start time' };
+  if (isAfterCutoff(slot, now, rules)) {
+    return { error: `withdrawals close ${closeHoursText(rules)} before the start time` };
   }
   return release(slot, playerId, 'WITHDRAWN', { withdrawnAt: now.toISOString() }, 'no booking to withdraw');
 }
@@ -132,6 +139,8 @@ export interface ReconcileOptions {
    * booking, a withdrawal or an admin's roster change, even after the cutoff.
    */
   finalise?: boolean;
+  /** The club's booking window (Admin → Settings); the long-standing default if absent. */
+  rules?: BookingRules;
 }
 
 export interface ReconcileResult {
@@ -218,7 +227,7 @@ export function reconcile(
     working.status === 'ALLOCATED' ||
     working.status === 'UNDER_STRENGTH' ||
     enoughForOneCourt ||
-    isAfterCutoff(working, now);
+    isAfterCutoff(working, now, options.rules);
 
   if (!shouldAllocate) {
     // Court numbers left by an earlier, larger roster describe an arrangement
@@ -393,22 +402,24 @@ function maxAllowedFor(slot: SlotDoc): number {
  * runs allocate() on the POST-transition slot, so the promotion's own +1
  * counts before this check does.
  */
-function willAllocate(slot: SlotDoc, now: Date, extraConfirmed = 0): boolean {
+function willAllocate(slot: SlotDoc, now: Date, rules: BookingRules, extraConfirmed = 0): boolean {
   return (
     slot.status === 'ALLOCATED' ||
     slot.status === 'UNDER_STRENGTH' ||
     confirmedOf(slot).length + extraConfirmed >= slot.minPerCourt ||
-    isAfterCutoff(slot, now)
+    isAfterCutoff(slot, now, rules)
   );
 }
 
-export function applyRosterAction(slot: SlotDoc, action: RosterAction, now: Date): TransitionResult {
+export function applyRosterAction(
+  slot: SlotDoc, action: RosterAction, now: Date, rules: BookingRules = DEFAULT_BOOKING_RULES,
+): TransitionResult {
   switch (action.kind) {
     case 'move': {
       if (action.court < 1 || action.court > slot.courtCount) {
         return { error: `this slot has ${slot.courtCount} courts` };
       }
-      if (willAllocate(slot, now)) {
+      if (willAllocate(slot, now, rules)) {
         const open = courtsOpenFor(slot);
         if (action.court > open) {
           // Rejected rather than accepted-and-discarded: reconcile's allocate()
@@ -466,7 +477,7 @@ export function applyRosterAction(slot: SlotDoc, action: RosterAction, now: Date
         // POST-transition roster (this promotion adds one CONFIRMED player
         // before reconcile ever sees it — extraConfirmed: 1), and only when
         // allocation is actually going to run.
-        if (willAllocate(slot, now, 1)) {
+        if (willAllocate(slot, now, rules, 1)) {
           const open = courtsOpenFor(slot, 1);
           if (action.court > open) {
             return { error: `only ${open} of this slot's ${slot.courtCount} courts are in use for the current roster` };

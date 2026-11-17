@@ -1,4 +1,5 @@
 import { isAfterCutoff, validateSlotConfig } from './rules.js';
+import { DEFAULT_BOOKING_RULES, type BookingRules } from './bookingRules.js';
 import type { SlotDoc } from './types.js';
 
 /** What an admin may change about a slot. Every field is optional. */
@@ -26,7 +27,9 @@ export interface SlotChanges {
  * it back to OPEN, so the cutoff job settles it again at the new time instead
  * of the slot carrying a decision made for the old one.
  */
-export function applySlotEdit(slot: SlotDoc, changes: SlotChanges, now: Date): { slot: SlotDoc } | { error: string } {
+export function applySlotEdit(
+  slot: SlotDoc, changes: SlotChanges, now: Date, rules: BookingRules = DEFAULT_BOOKING_RULES,
+): { slot: SlotDoc } | { error: string } {
   const terminal = slot.status === 'COMPLETED' || slot.status === 'CANCELLED';
   if (terminal) {
     const others = (Object.keys(changes) as (keyof SlotChanges)[]).filter((k) => k !== 'free' && changes[k] !== undefined);
@@ -57,7 +60,7 @@ export function applySlotEdit(slot: SlotDoc, changes: SlotChanges, now: Date): {
   };
 
   const settled = slot.status === 'ALLOCATED' || slot.status === 'UNDER_STRENGTH';
-  if (settled && startsAt !== slot.startsAt && !isAfterCutoff(next, now)) {
+  if (settled && startsAt !== slot.startsAt && !isAfterCutoff(next, now, rules)) {
     next = { ...next, status: 'OPEN', allocatedAt: null };
   }
   return { slot: next };

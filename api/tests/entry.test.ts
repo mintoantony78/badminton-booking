@@ -14,7 +14,7 @@ describe('server.js, the entry file', () => {
   it('starts when loaded with require(), the way LiteSpeed loads it', async () => {
     const child = spawn(process.execPath, ['-e', "require('./server.js')"], {
       cwd: process.cwd(),
-      env: { ...process.env, PORT: '0', TICK_INTERVAL_MINUTES: '' },
+      env: { ...process.env, PORT: '0', TICK_INTERVAL_MINUTES: '', SCHEMA_ON_START: '0' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';

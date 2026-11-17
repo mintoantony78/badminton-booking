@@ -678,12 +678,14 @@ host's control panel. Do not deploy `web/` — it is only the source of
 
 1. Create a MySQL 8 database (most managed MySQL services work; MariaDB 10.6+
    should too, but is not tested).
-2. Run the migration against it once, and again after any upgrade that adds
-   tables: `npm run migrate` in the deployed `api` folder (most hosts with
-   a terminal or "run script" button can do this), or import
-   `api/db/schema.sql` with phpMyAdmin or any MySQL client — it is the whole
-   schema, safe to re-run.
-3. Start the app.
+2. Start the app. **It creates any missing tables itself every time it
+   starts** (the log says `database schema checked: N tables`), so neither the
+   first deploy nor an update that adds tables needs a manual database step.
+   If the database user is not allowed to create tables, run
+   `npm run migrate` or import `api/db/schema.sql` with phpMyAdmin instead —
+   both are safe to repeat.
+3. Sign in as an admin and check **Admin → Settings** (when booking opens and
+   closes) and **Admin → Rates & fees** (an hourly rate, or nothing is charged).
 
 Or as a container, from the repository root:
 
@@ -696,6 +698,20 @@ docker run --rm --env-file api/.env badminton npm run migrate
    the server, or enable the `schedule:` block in `.github/workflows/cutoff.yml`
    with the `PUBLIC_BASE_URL` and `CRON_SECRET` repository secrets set. Running
    both is harmless; a tick is idempotent.
+
+### Club settings (Admin → Settings)
+
+Kept in the database and changed in the app, not in environment variables:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Booking opens every … at … | Friday, 00:00 | The weekly release moment, UK time |
+| For slots in the next … days | 8 | Every slot starting within this many days of the release opens at it (7–60) |
+| Booking closes … hours before the start | 24 | Booking and withdrawing stop; courts are confirmed and unneeded ones released |
+
+The defaults reproduce the original fixed rules exactly. A slot that closes
+short of numbers shows **Play anyway** and **Cancel session** on its roster;
+if neither is chosen it is recorded as cancelled when it ends.
 
 ### Environment variables
 

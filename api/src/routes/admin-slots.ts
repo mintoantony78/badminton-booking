@@ -9,6 +9,7 @@ import { confirmedOf, isLive } from '../domain/booking.js';
 import { loadPlayers, mutateSlot } from '../services/slotService.js';
 import { applySlotEdit, movedSession, type SlotChanges } from '../domain/slotEdit.js';
 import { slotDetailFor } from './slots.js';
+import { loadBookingRules } from '../infra/settings.js';
 import type { SlotDoc } from '../domain/types.js';
 
 const DEFAULT_MAX_PER_COURT = 5;
@@ -120,9 +121,9 @@ export async function editSlot(req: HttpRequest): Promise<HttpResponseInit> {
     // fill from the waiting list, and the courts are re-grouped.
     let before: SlotDoc | null = null;
     const now = new Date();
-    const result = await mutateSlot(req.params.id ?? '', (slot) => {
+    const result = await mutateSlot(req.params.id ?? '', (slot, _rankOf, _at, rules) => {
       before = slot;
-      return applySlotEdit(slot, changes, now);
+      return applySlotEdit(slot, changes, now, rules);
     }, {}, now);
     if ('error' in result) {
       return result.error === 'slot not found' ? problem(404, result.error) : problem(400, result.error);
@@ -214,7 +215,7 @@ export async function getRoster(req: HttpRequest): Promise<HttpResponseInit> {
   // computed here rather than passed as a literal `true` so each caller of
   // slotDetailFor derives includeRoster from its own guard result (I1) — no
   // ambient authority read out of slotDetailFor itself.
-  return json(200, slotDetailFor(slot, who, players, who.isAdmin && who.status === 'APPROVED'));
+  return json(200, slotDetailFor(slot, who, players, who.isAdmin && who.status === 'APPROVED', await loadBookingRules()));
 }
 
 route('POST', 'manage/slots', createSlot);

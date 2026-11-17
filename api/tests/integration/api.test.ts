@@ -19,7 +19,7 @@ import { opensAt } from '../../src/domain/rules.js';
 import type { BookingEntry, PlayerDoc, SlotDoc } from '../../src/domain/types.js';
 
 const TABLES = [
-  'bookings', 'account_lines', 'auth_tokens', 'login_rate_limits', 'outbox', 'rate_periods', 'settings',
+  'bookings', 'account_lines', 'auth_tokens', 'login_rate_limits', 'outbox', 'rate_periods', 'settings', 'app_settings',
   'slots', 'players', 'venues', 'categories',
 ];
 const DEV_KEY = 'integration-dev-key';
@@ -434,6 +434,69 @@ describe('cron tick', () => {
 
     // A second tick finds nothing left to do.
     expect(await runTick()).toMatchObject({ finalised: 0, completed: 0, cancelled: 0, sent: 0 });
+  });
+});
+
+describe('booking settings', () => {
+  it('are for admins, start at the long-standing defaults, and refuse what would break booking', async () => {
+    expect((await call('GET', '/manage/settings/booking', 'bo')).status).toBe(403);
+    const current = (await call('GET', '/manage/settings/booking', 'admin')).body;
+    expect(current.rules).toEqual({ releaseWeekday: 5, releaseTime: '00:00', windowDays: 8, closeHours: 24 });
+    expect(current.preview.nextRelease).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    expect((await call('POST', '/manage/settings/booking', 'admin', { windowDays: 3 })).status).toBe(400);
+    expect((await call('POST', '/manage/settings/booking', 'admin', { releaseTime: '25:00' })).status).toBe(400);
+    expect((await call('POST', '/manage/settings/booking', 'bo', { closeHours: 6 })).status).toBe(403);
+  });
+
+  it('change when booking closes for every slot at once', async () => {
+    // Starts in 10 hours: inside the default 24-hour cutoff, outside a 6-hour one.
+    const start = new Date(Date.now() + 10 * 3_600_000);
+    start.setUTCMinutes(41, 0, 0);
+    const slot = await makeSlot({ startsAt: start.toISOString(), endsAt: new Date(start.getTime() + 7_200_000).toISOString() });
+    expect((await call('POST', `/slots/${slot.id}/book`, 'bo')).body).toEqual({ error: 'bookings closed 24 hours before the start time' });
+
+    try {
+      const saved = await call('POST', '/manage/settings/booking', 'admin', { closeHours: 6 });
+      expect(saved.body.rules.closeHours).toBe(6);
+      expect((await call('POST', `/slots/${slot.id}/book`, 'bo')).body).toMatchObject({ status: 'CONFIRMED' });
+      const listed = (await call('GET', '/slots', 'cleo')).body;
+      expect(listed.slots.find((s: { id: string }) => s.id === slot.id).cutoffAt)
+        .toBe(new Date(start.getTime() - 6 * 3_600_000).toISOString());
+      expect(listed.visibleUntil).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+      expect((await call('GET', '/slots', 'admin')).body.visibleUntil).toBeNull();
+    } finally {
+      await call('POST', '/manage/settings/booking', 'admin', { releaseWeekday: 5, releaseTime: '00:00', windowDays: 8, closeHours: 24 });
+    }
+  });
+});
+
+describe('a slot short of numbers', () => {
+  const short = () => makeSlot({
+    status: 'UNDER_STRENGTH', courtCount: 2,
+    bookings: ['p_bo', 'p_cleo', 'p_dev'].map((id) => entry(id)),
+  });
+
+  it('plays anyway on one court with everyone on it', async () => {
+    const slot = await short();
+    const decided = await call('POST', `/manage/slots/${slot.id}/decide`, 'admin', { decision: 'playAnyway' });
+    expect(decided.status).toBe(200);
+    const roster = (await call('GET', `/manage/slots/${slot.id}/roster`, 'admin')).body;
+    expect(roster.status).toBe('ALLOCATED');
+    expect(roster.roster.map((r: { court: number }) => r.court)).toEqual([1, 1, 1]);
+  });
+
+  it('is cancelled, telling everyone booked', async () => {
+    const slot = await short();
+    const before = await outboxCount('SLOT_CANCELLED');
+    expect((await call('POST', `/manage/slots/${slot.id}/decide`, 'admin', { decision: 'cancel' })).status).toBe(200);
+    expect((await readSlot(slot.id))!.status).toBe('CANCELLED');
+    expect(await outboxCount('SLOT_CANCELLED')).toBe(before + 3);
+  });
+
+  it('cannot be decided while it is not short of numbers', async () => {
+    const slot = await makeSlot();
+    expect((await call('POST', `/manage/slots/${slot.id}/decide`, 'admin', { decision: 'playAnyway' })).status).toBe(409);
   });
 });
 

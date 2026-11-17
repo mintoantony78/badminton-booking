@@ -189,8 +189,9 @@ function Rates({ periods, members, reload }) {
           <button type="button" onClick={() => setEditing(null)}><Labelled icon="plusCircle">Add rate</Labelled></button>
         </div>
         <p className="muted">
-          Each session is charged at the rate whose dates contain it. Changing a rate re-prices every session
-          in its dates, paid for or not.
+          Each session is charged at the rate whose dates contain it. Adding or changing a rate re-prices every
+          session in its dates straight away — including past ones, so a rate that starts in the past charges the
+          sessions already played since then. Sessions before the earliest rate are never charged.
         </p>
         {periods.length === 0
           ? <p className="muted">No rates yet — until there is one, no session is charged.</p>

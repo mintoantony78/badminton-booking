@@ -6,6 +6,7 @@ import { AdminSlotsPage, RosterPage } from './AdminSlots.jsx';
 import { VenuesPage } from './Venues.jsx';
 import { RatesPage } from './Rates.jsx';
 import { ClubHistoryPage } from './ClubHistory.jsx';
+import { SettingsPage } from './Settings.jsx';
 
 /**
  * The admin area's own navigation. The club's top bar answers "what am I
@@ -19,6 +20,7 @@ const SECTIONS = [
   { path: '/admin/venues', label: 'Venues & categories', icon: 'building' },
   { path: '/admin/rates', label: 'Rates & fees', icon: 'tag' },
   { path: '/admin/history', label: 'Club history', icon: 'history' },
+  { path: '/admin/settings', label: 'Settings', icon: 'clock' },
 ];
 
 /** A roster at /admin/slots/{id} is still the Slots section, so match on the prefix. */
@@ -88,6 +90,7 @@ export function AdminShell() {
         <Route path="venues" element={<VenuesPage />} />
         <Route path="rates" element={<RatesPage />} />
         <Route path="history" element={<ClubHistoryPage />} />
+        <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<Navigate to="/admin/players" replace />} />
       </Routes>
     </div>

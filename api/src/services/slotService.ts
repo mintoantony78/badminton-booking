@@ -8,6 +8,8 @@ import {
   type BookingOptions, type RankOf, type ReconcileOptions, type ReconcileResult,
 } from '../domain/booking.js';
 import { isAfterCutoff } from '../domain/rules.js';
+import type { BookingRules } from '../domain/bookingRules.js';
+import { loadBookingRules } from '../infra/settings.js';
 import type { PlayerDoc, SlotDoc } from '../domain/types.js';
 import { adminEmails } from './playerService.js';
 
@@ -154,11 +156,11 @@ export function effectsFor(
  */
 export async function mutateSlot(
   slotId: string,
-  transition: (slot: SlotDoc, rankOf: RankOf, now: Date) => { slot: SlotDoc } | { error: string },
+  transition: (slot: SlotDoc, rankOf: RankOf, now: Date, rules: BookingRules) => { slot: SlotDoc } | { error: string },
   options: ReconcileOptions = {},
   now?: Date,
   extraPlayerIds: string[] = [],
-): Promise<{ slot: SlotDoc; at: Date } | { error: string }> {
+): Promise<{ slot: SlotDoc; at: Date; rules: BookingRules } | { error: string }> {
   return transaction(async (conn) => {
     const before = await readSlot(slotId, conn, true);
     if (!before) return { error: 'slot not found' };
@@ -169,16 +171,19 @@ export async function mutateSlot(
     const players = await loadPlayers([...before.bookings.map((b) => b.playerId), ...extraPlayerIds], conn);
     const rankOf = rankLookup(players);
 
-    const applied = transition(before, rankOf, at);
+    // The club's booking window, read inside the same transaction so the
+    // transition and the reconcile after it judge the cutoff by the same rules.
+    const rules = await loadBookingRules(conn);
+    const applied = transition(before, rankOf, at, rules);
     if ('error' in applied) return applied;
-    const reconciled: ReconcileResult = reconcile(applied.slot, rankOf, at, options);
+    const reconciled: ReconcileResult = reconcile(applied.slot, rankOf, at, { ...options, rules });
     await writeSlot(reconciled.slot, conn);
 
     const { emails } = effectsFor(before, reconciled, players, await adminEmails());
     for (const mail of emails) {
       await queueEmail(mail.to, mail.template, mail.payload, conn);
     }
-    return { slot: reconciled.slot, at };
+    return { slot: reconciled.slot, at, rules };
   });
 }
 
@@ -195,8 +200,8 @@ export async function bookSlot(
 ): Promise<{ status: 'CONFIRMED' | 'WAITLISTED'; position: number | null } | { error: string }> {
   let outcome: 'CONFIRMED' | 'WAITLISTED' = 'CONFIRMED';
 
-  const result = await mutateSlot(slotId, (slot, _rankOf, at) => {
-    const applied = applyBooking(slot, player.id, at, options);
+  const result = await mutateSlot(slotId, (slot, _rankOf, at, rules) => {
+    const applied = applyBooking(slot, player.id, at, { ...options, rules });
     if ('error' in applied) return applied;
     outcome = applied.status;
     return { slot: applied.slot };
@@ -207,10 +212,10 @@ export async function bookSlot(
   const position = waitlistPosition(result.slot, player.id);
   await queueEmail(player.email, 'BOOKING_ACK', {
     venueName: result.slot.venueName, startsAt: result.slot.startsAt,
-    status: outcome, position: position ?? 0,
+    status: outcome, position: position ?? 0, closeHours: result.rules.closeHours,
     // Only an admin can book once bookings have closed, so only an admin's
     // booking carries either flag; a member's email is unchanged.
-    ...(options.byAdmin ? { byAdmin: true, bookingsClosed: isAfterCutoff(result.slot, result.at) } : {}),
+    ...(options.byAdmin ? { byAdmin: true, bookingsClosed: isAfterCutoff(result.slot, result.at, result.rules) } : {}),
   });
   return { status: outcome, position };
 }
@@ -220,7 +225,7 @@ export async function withdrawFromSlot(
   player: PlayerDoc,
   now?: Date,
 ): Promise<{ ok: true } | { error: string }> {
-  const result = await mutateSlot(slotId, (slot, _rankOf, at) => applyWithdrawal(slot, player.id, at), {}, now);
+  const result = await mutateSlot(slotId, (slot, _rankOf, at, rules) => applyWithdrawal(slot, player.id, at, rules), {}, now);
   if ('error' in result) return result;
 
   await queueEmail(player.email, 'WITHDRAWAL_CONFIRMED', {

@@ -90,3 +90,23 @@ export function weekOf(at: Date): { start: string; end: string } {
 export function weekOpensAt(at: Date): Date {
   return new Date(londonMidnight(weekStartDay(londonDay(at))).getTime() - DAY_MS);
 }
+
+/**
+ * The instant a London wall-clock time occurs on a London date, e.g. 09:00 on
+ * 2026-11-22. Found the same way as londonMidnight: guess with the offset in
+ * force at that reading taken as UTC, then correct once with the offset at
+ * the guess. A time inside the hour the clocks skip in spring has no London
+ * instant; it resolves to an hour later, which is what a clock does.
+ */
+export function londonInstant(day: string, time: string): Date {
+  const [h, m] = time.split(':').map(Number);
+  const naive = Date.parse(`${day}T00:00:00.000Z`) + ((h ?? 0) * 60 + (m ?? 0)) * 60_000;
+  const guess = naive - offsetAt(new Date(naive));
+  return new Date(naive - offsetAt(new Date(guess)));
+}
+
+/** The weekday of a London calendar date: Sunday 0 … Saturday 6. */
+export function weekdayOf(day: string): number {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(Date.UTC(y ?? 0, (m ?? 1) - 1, d ?? 1)).getUTCDay();
+}

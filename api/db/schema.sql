@@ -154,3 +154,13 @@ CREATE TABLE IF NOT EXISTS account_lines (
   KEY ix_account_lines_player (player_id),
   CONSTRAINT fk_account_lines_player FOREIGN KEY (player_id) REFERENCES players (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Club-wide settings an admin changes under Admin → Settings, one row per
+-- group (e.g. 'booking'), each a JSON object. A missing row means defaults.
+CREATE TABLE IF NOT EXISTS app_settings (
+  name        VARCHAR(64) NOT NULL,
+  value       JSON        NOT NULL,
+  updated_by  VARCHAR(64) NULL,
+  updated_at  DATETIME(3) NULL,
+  PRIMARY KEY (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
