@@ -18,6 +18,7 @@ import './routes/admin-roster.js';
 import './routes/history.js';
 import './routes/billing.js';
 import './routes/cron.js';
+import './routes/settings.js';
 
 /**
  * The built React app: WEB_DIR if set, else api/public, which `npm run build`

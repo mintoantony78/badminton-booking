@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { failed, get, post } from '../lib/api.js';
-import { addDays, dayOf, shortDate, timeRange, weekLabel, weekStartOf } from '../lib/dates.js';
+import { addDays, dayOf, opensLabel, shortDate, timeRange, weekLabel, weekStartOf } from '../lib/dates.js';
 import { usePageData } from '../lib/hooks.js';
 import { isActiveAdmin, useSession } from '../session.jsx';
 import { Icon, Labelled } from '../components/Icon.jsx';
@@ -22,7 +22,7 @@ export function cardState(slot, booking, now = Date.now()) {
   if (booking?.yourStatus === 'WAITLISTED') return { key: 'waiting', text: `Waiting #${booking.waitlistPosition}` };
   // The booking window, both ends — before "full", because a slot you cannot
   // act on yet is not offering you its waiting list either.
-  if (slot.opensAt && now < Date.parse(slot.opensAt)) return { key: 'soon', text: `Opens ${shortDate(slot.opensAt)}` };
+  if (slot.opensAt && now < Date.parse(slot.opensAt)) return { key: 'soon', text: `Opens ${opensLabel(slot.opensAt)}` };
   if (slot.cutoffAt && now >= Date.parse(slot.cutoffAt)) return { key: 'closed', text: 'Booking closed' };
   if (slot.confirmed >= slot.capacity) return { key: 'full', text: 'Full — join waiting list' };
   return { key: 'open', text: 'Book' };
@@ -115,12 +115,13 @@ function SlotCard({ row, onChange }) {
 }
 
 async function loadSlots() {
-  const [{ slots }, { bookings }] = await Promise.all([get('/slots'), get('/me/bookings')]);
+  const [{ slots, visibleUntil }, { bookings }] = await Promise.all([get('/slots'), get('/me/bookings')]);
   // /slots omits cancelled slots; /me/bookings does not. Merging on id keeps a
   // cancelled slot visible to the person who booked it.
   const byId = new Map(slots.map((s) => [s.id, { slot: s, booking: undefined }]));
   for (const b of bookings) byId.set(b.id, { slot: byId.get(b.id)?.slot ?? b, booking: b });
-  return [...byId.values()].sort((a, b) => a.slot.startsAt.localeCompare(b.slot.startsAt));
+  const rows = [...byId.values()].sort((a, b) => a.slot.startsAt.localeCompare(b.slot.startsAt));
+  return { rows, visibleUntil };
 }
 
 /** A step out of the window is not offered: the arrow is disabled, and says why. */
@@ -129,24 +130,27 @@ function Stepper({ label, icon, target, blocked }) {
   return (
     <button
       type="button" onClick={() => navigate(`/?week=${target}`)} disabled={blocked} aria-label={label}
-      title={blocked ? `${label} — members see this week and next` : label}
+      title={blocked ? `${label} — slots further ahead are not open to view yet` : label}
     >
       <Icon name={icon} />
     </button>
   );
 }
 
-function SlotsView({ initialRows }) {
+function SlotsView({ initialRows, visibleUntil }) {
   const { me } = useSession();
   const [params] = useSearchParams();
   const [rows, setRows] = useState(initialRows);
   const [venue, setVenue] = useState('');
   const [show, setShow] = useState('all');
 
-  // Members see this week and next, and no further; an admin, who runs the
+  // Members see as far as the club's next booking release reaches (Admin →
+  // Settings; the API says how far) and no further; an admin, who runs the
   // calendar, steps through all of it.
   const thisWeek = weekStartOf(dayOf(new Date().toISOString()));
-  const lastWeek = isActiveAdmin(me) ? null : addDays(thisWeek, 7);
+  const lastWeek = isActiveAdmin(me) || !visibleUntil
+    ? null
+    : [thisWeek, weekStartOf(dayOf(new Date(Date.parse(visibleUntil) - 1).toISOString()))].sort()[1];
   const weekParam = params.get('week') ?? '';
   const asked = /^\d{4}-\d{2}-\d{2}$/.test(weekParam) ? weekStartOf(weekParam) : thisWeek;
   // A hand-typed ?week= outside the window snaps back rather than showing an
@@ -212,5 +216,5 @@ function SlotsView({ initialRows }) {
 
 export function SlotsPage() {
   const state = usePageData(loadSlots);
-  return <Gate state={state}>{(rows) => <SlotsView initialRows={rows} />}</Gate>;
+  return <Gate state={state}>{({ rows, visibleUntil }) => <SlotsView initialRows={rows} visibleUntil={visibleUntil} />}</Gate>;
 }

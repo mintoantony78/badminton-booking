@@ -114,7 +114,7 @@ describe('applyBooking', () => {
   // does, at midnight London on Friday the 4th — 23:00 UTC on the 3rd in BST.
   it('refuses a booking before its week opens, and says which day it opens', () => {
     expect(applyBooking(slot(), 'a', new Date('2026-09-03T22:59:59.999Z')))
-      .toEqual({ error: 'bookings for that week open on Fri 4 Sept' });
+      .toEqual({ error: 'booking for this slot opens on Fri 4 Sept' });
   });
 
   it('takes a booking at the very instant the week opens', () => {
@@ -127,7 +127,7 @@ describe('applyBooking', () => {
     // confusing answer to someone who could not have made one yet.
     const booked = slot([booking('a', 1)]);
     expect(applyBooking(booked, 'a', new Date('2026-09-01T10:00:00.000Z')))
-      .toEqual({ error: 'bookings for that week open on Fri 4 Sept' });
+      .toEqual({ error: 'booking for this slot opens on Fri 4 Sept' });
   });
 
   it('refuses a booking on a cancelled slot', () => {

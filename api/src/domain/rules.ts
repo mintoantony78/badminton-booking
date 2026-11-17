@@ -1,44 +1,57 @@
 import type { SlotDoc } from './types.js';
-import { weekOpensAt } from './week.js';
+import { DEFAULT_BOOKING_RULES, slotClosesAt, slotOpensAt, type BookingRules } from './bookingRules.js';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+/*
+ * Every function here takes the club's booking rules (Admin → Settings). The
+ * default reproduces how the club worked before they were settings, so code
+ * and tests that do not pass any behave exactly as before.
+ */
 
 export function capacityOf(slot: Pick<SlotDoc, 'courtCount' | 'maxPerCourt'>): number {
   return slot.courtCount * slot.maxPerCourt;
 }
 
-export function cutoffAt(slot: Pick<SlotDoc, 'startsAt'>): string {
-  return new Date(new Date(slot.startsAt).getTime() - DAY_MS).toISOString();
+/** When booking and withdrawing close, and the slot's courts are settled. */
+export function cutoffAt(slot: Pick<SlotDoc, 'startsAt'>, rules: BookingRules = DEFAULT_BOOKING_RULES): string {
+  return slotClosesAt(new Date(slot.startsAt), rules).toISOString();
 }
 
-export function isAfterCutoff(slot: Pick<SlotDoc, 'startsAt'>, now: Date): boolean {
-  return now.getTime() >= new Date(cutoffAt(slot)).getTime();
+export function isAfterCutoff(
+  slot: Pick<SlotDoc, 'startsAt'>, now: Date, rules: BookingRules = DEFAULT_BOOKING_RULES,
+): boolean {
+  return now.getTime() >= new Date(cutoffAt(slot, rules)).getTime();
 }
 
 /**
- * When a slot opens for booking: a day before its own week begins, which is
- * 00:00 London on the Friday of the week before.
- *
- * A week's slots therefore all open together, on the same Friday, rather than
- * each on its own schedule — the whole week goes up for booking at once, and
- * the two ends of a slot's window are set by different clocks: this one by the
- * week, and `cutoffAt` by the slot's own start.
+ * When a slot opens for booking: in the weekly release that first reaches it.
+ * A release opens a whole run of days at once, so the two ends of a slot's
+ * window are set by different clocks — this one by the release, and
+ * `cutoffAt` by the slot's own start.
  */
-export function opensAt(slot: Pick<SlotDoc, 'startsAt'>): string {
-  return weekOpensAt(new Date(slot.startsAt)).toISOString();
+export function opensAt(slot: Pick<SlotDoc, 'startsAt'>, rules: BookingRules = DEFAULT_BOOKING_RULES): string {
+  return slotOpensAt(new Date(slot.startsAt), rules).toISOString();
 }
 
-export function isBeforeOpen(slot: Pick<SlotDoc, 'startsAt'>, now: Date): boolean {
-  return now.getTime() < new Date(opensAt(slot)).getTime();
+export function isBeforeOpen(
+  slot: Pick<SlotDoc, 'startsAt'>, now: Date, rules: BookingRules = DEFAULT_BOOKING_RULES,
+): boolean {
+  return now.getTime() < new Date(opensAt(slot, rules)).getTime();
 }
 
 const OPENS_ON = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/London', weekday: 'short', day: 'numeric', month: 'short',
 });
 
-/** "Fri 4 Sep" — the day the slot's week opens, for a message that says when. */
-export function opensOnLabel(slot: Pick<SlotDoc, 'startsAt'>): string {
-  return OPENS_ON.format(new Date(opensAt(slot)));
+/** "Fri 4 Sept", or "Sun 6 Sept, 09:00" when the release is not at midnight. */
+export function opensOnLabel(slot: Pick<SlotDoc, 'startsAt'>, rules: BookingRules = DEFAULT_BOOKING_RULES): string {
+  const at = new Date(opensAt(slot, rules));
+  return OPENS_ON.format(at) + (rules.releaseTime === '00:00' ? '' : `, ${rules.releaseTime}`);
+}
+
+/** "24 hours", "1 hour", "no time". */
+export function closeHoursText(rules: BookingRules = DEFAULT_BOOKING_RULES): string {
+  if (rules.closeHours === 0) return 'no time';
+  return `${rules.closeHours} hour${rules.closeHours === 1 ? '' : 's'}`;
 }
 
 export function validateSlotConfig(cfg: {

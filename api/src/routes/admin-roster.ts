@@ -96,7 +96,7 @@ export async function rosterAction(req: HttpRequest): Promise<HttpResponseInit> 
     const now = new Date();
     const result = await mutateSlot(
       slotId,
-      (slot) => applyRosterAction(slot, action, now),
+      (slot, _rankOf, _at, rules) => applyRosterAction(slot, action, now, rules),
       { forceAllocate: action.kind === 'reallocate' },
       now,
     );

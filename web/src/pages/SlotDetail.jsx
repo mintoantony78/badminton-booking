@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useParams } from 'react-router';
 import { del, failed, get, post } from '../lib/api.js';
-import { shortDate, when } from '../lib/dates.js';
+import { closeHoursOf, hoursText, opensLabel, when } from '../lib/dates.js';
 import { usePageData } from '../lib/hooks.js';
 import { Icon } from '../components/Icon.jsx';
 import { BusyButton, Gate } from '../components/common.jsx';
@@ -38,8 +38,8 @@ function SlotDetail({ slot, reload }) {
   let action;
   if (!slot.yourStatus && (notYet || shut)) {
     action = notYet
-      ? <Notice icon="clock">{` Booking opens ${shortDate(slot.opensAt)}, when the week does.`}</Notice>
-      : <Notice icon="lock"> Booking closed — a slot can be booked up to 24 hours before it starts.</Notice>;
+      ? <Notice icon="clock">{` Booking opens ${opensLabel(slot.opensAt)}.`}</Notice>
+      : <Notice icon="lock">{` Booking closed — slots can be booked up to ${hoursText(closeHoursOf(slot))} before they start.`}</Notice>;
   } else if (!slot.yourStatus) {
     action = (
       <BusyButton icon="plusCircle" label="Book this slot" busyLabel="Booking…" onAction={act(
@@ -50,7 +50,7 @@ function SlotDetail({ slot, reload }) {
       )} />
     );
   } else if (shut) {
-    action = <Notice icon="lock"> Withdrawals closed — this slot starts in less than 24 hours.</Notice>;
+    action = <Notice icon="lock">{` Withdrawals closed — this slot starts in less than ${hoursText(closeHoursOf(slot))}.`}</Notice>;
   } else {
     action = (
       <BusyButton icon="undo" label="Withdraw" busyLabel="Withdrawing…" onAction={act(

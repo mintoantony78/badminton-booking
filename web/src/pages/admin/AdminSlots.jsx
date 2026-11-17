@@ -430,6 +430,29 @@ function Roster({ slotId, slot, roster, players, venues, reload }) {
 
   // Re-prices this session for everyone who played it — even once it is over.
   // No court moves and nobody is emailed.
+  // The decision a slot that closed short of numbers is waiting for. Playing
+  // anyway puts everyone on one court and releases the rest; cancelling
+  // emails everyone booked.
+  const decide = async (decision) => {
+    if (decision === 'cancel') {
+      const sure = await confirmModal('Cancel this session?',
+        `The session at ${slot.venueName}, ${when(slot.startsAt)} is cancelled and the ${slot.confirmed} people booked are emailed. This cannot be undone.`,
+        'Cancel session');
+      if (!sure) return;
+    }
+    try {
+      await post(`/manage/slots/${slotId}/decide`, { decision });
+      toast(decision === 'cancel'
+        ? 'Session cancelled — everyone booked has been emailed.'
+        : 'Playing anyway — everyone is on one court and has been emailed it.', 'success');
+      reload();
+    } catch (e) {
+      const detail = failed(e);
+      setMessage({ cls: 'error', text: detail });
+      toast(detail, 'error');
+    }
+  };
+
   const toggleFree = async (free) => {
     try {
       await patch(`/manage/slots/${slotId}`, { free });
@@ -452,6 +475,23 @@ function Roster({ slotId, slot, roster, players, venues, reload }) {
       <p className="muted">
         {`${slot.confirmed}/${slot.capacity} confirmed, ${slot.courtCount} court(s), status ${slot.status}${slot.free ? ' · free session' : ''}.`}
       </p>
+      {slot.status === 'UNDER_STRENGTH' && (
+        <div className="decision" role="alert">
+          <p>
+            <strong>Short of numbers.</strong>
+            {` Bookings have closed with ${slot.confirmed} confirmed, but a court needs at least ${slot.minPerCourt}. `}
+            Decide before the session starts — if nobody does, it is recorded as cancelled when it ends, and nobody is charged.
+          </p>
+          <div className="modal-actions">
+            <button type="button" onClick={() => decide('playAnyway')}>
+              <Labelled icon="checkCircle">Play anyway</Labelled>
+            </button>
+            <button type="button" className="danger" onClick={() => decide('cancel')}>
+              <Labelled icon="ban">Cancel session</Labelled>
+            </button>
+          </div>
+        </div>
+      )}
       <div className="modal-actions">
         <button type="button" onClick={() => run({ kind: 'reallocate' })}>Reallocate</button>
         <button type="button" onClick={() => run({ kind: 'clearPins' })}>Clear pins</button>

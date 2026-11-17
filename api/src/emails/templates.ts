@@ -28,6 +28,13 @@ function clock(iso: string): string {
   }).format(new Date(iso));
 }
 
+/** "24 hours before", from the club's setting at the time of booking (24 if absent). */
+function closesWhen(p: Payload): string {
+  const hours = p.closeHours === undefined ? 24 : num(p, 'closeHours');
+  if (hours === 0) return 'at';
+  return `${hours} hour${hours === 1 ? '' : 's'} before`;
+}
+
 function ordinal(n: number): string {
   const rest = n % 100;
   if (rest >= 11 && rest <= 13) return `${n}th`;
@@ -84,7 +91,7 @@ export function render(template: TemplateId, payload: Payload): { subject: strin
       // rather than reworded into a claim about which email comes next.
       const courtLater = payload.bookingsClosed === true
         ? ''
-        : ' Your court will be emailed when bookings close, 24 hours before '
+        : ` Your court will be emailed when bookings close, ${closesWhen(payload)} `
           + 'the start. You can see the provisional courts in the app before then.';
       return {
         subject: `Booking ${confirmed ? 'confirmed' : 'received'}: ${session(payload)}`,
