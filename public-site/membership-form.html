@@ -13,7 +13,8 @@
     1. API_BASE below is the booking app's address (no trailing slash).
     2. On the booking app, add this site's origin to MEMBERSHIP_ALLOWED_ORIGINS
        in api/.env, e.g. MEMBERSHIP_ALLOWED_ORIGINS=https://www.titansmanchester.co.uk,https://titansmanchester.co.uk,https://test.titansmanchester.co.uk
-       and restart it. Until you do, the browser will refuse to send the form.
+       and restart it. Until you do, the form is refused (403).
+    No iframe is involved: this page posts straight to the booking app's API.
     3. Keep the hidden "website" field and the captcha: the API expects both.
 
   The rules text matches web/src/lib/membershipRules.js; change both together.

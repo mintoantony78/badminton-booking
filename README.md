@@ -756,18 +756,36 @@ creates or updates a member directly in the database; see
 Unconfirmed forms are deleted by the cutoff tick once their 24-hour link
 expires.
 
-**Using it on the club's public website.** Set
-`MEMBERSHIP_ALLOWED_ORIGINS` in `api/.env` to the club website's origins (live: `https://www.titansmanchester.co.uk` and `https://titansmanchester.co.uk`; test: `https://test.titansmanchester.co.uk`), then either:
+**Using it on the club's public website (no iframe).** The website shows its
+own form and posts it straight to this API. Set `MEMBERSHIP_ALLOWED_ORIGINS`
+on the booking server to the website's origins (live:
+`https://www.titansmanchester.co.uk` and `https://titansmanchester.co.uk`;
+test: `https://test.titansmanchester.co.uk`). Then either use
+`public-site/membership-form.html` as it is or restyle it (its `API_BASE` is
+already `https://book.titansmanchester.co.uk`), or build the form into the
+site yourself against this API:
 
-- embed this app's page: `<iframe src="https://book.titansmanchester.co.uk/membership?embed=1" style="width:100%;height:2600px;border:0"></iframe>`, or
-- host your own copy: `public-site/membership-form.html` is a standalone page
-  (`API_BASE` at the bottom is already set to https://book.titansmanchester.co.uk) that you can restyle freely; it posts to the same API.
+| Call | Request | Answer |
+|---|---|---|
+| `GET /api/membership/form` | none | `{ captcha: { question: "3 + 1", token }, privacyPolicyUrl }` |
+| `POST /api/membership/apply` | JSON, `Content-Type: application/json`: `{ applicant: { firstName, lastName, mobile, homePhone, email, dateOfBirth: "YYYY-MM-DD", address, postcode }, emergency: { firstName, lastName, mobile, homePhone, email }, health: { activityRestrictions: "yes"/"no", activityRestrictionsDetails, medicalConditions, medicalConditionsDetails, medication, allergies, allergiesDetails }, consents: { rules: true, privacy: true, truthful: true }, signature, captchaToken, captchaAnswer, website: "" }` | `202 { sent: true }`, or `{ error }` with 400 (shown to the applicant, then fetch a new captcha), 403, 415 or 429 |
 
-**Security.** Only the listed origins may frame `/membership` or call
-`/api/membership/*` cross-origin, and never with cookies; every other page
-still refuses to be framed. Submissions are limited to 10 an hour per IP
-address and 3 verification emails an hour per email address. The captcha is
-HMAC-signed, expires in 10 minutes and works once. A hidden honeypot field
-catches form-filling bots. The response never reveals whether an address is
-already a member. Verification tokens are stored only as hashes and work once.
+Send with `credentials: 'omit'` and always include `website` as an empty
+hidden field. The emailed confirmation link opens this app's
+`/membership/verify` page, so the applicant never needs to sign in to
+the website.
+
+An iframe is still possible (`/membership?embed=1`) but is off unless
+`MEMBERSHIP_FRAME_ORIGINS` lists the sites allowed to frame it.
+
+**Security.** Only the listed origins may call `/api/membership/*` from a
+browser, and never with cookies. Because a plain HTML form post skips the
+browser's CORS check, the server also refuses any POST whose `Origin` is not
+this app or a listed site (403), and anything not sent as JSON (415). Every
+page refuses to be framed unless `MEMBERSHIP_FRAME_ORIGINS` says otherwise.
+Submissions are limited to 10 an hour per IP address and 3 verification
+emails an hour per email address. The captcha is HMAC-signed, expires in 10
+minutes and works once. A hidden honeypot field catches form-filling bots.
+The response never reveals whether an address is already a member.
+Verification tokens are stored only as hashes and work once.
 Optional: `MEMBERSHIP_PRIVACY_URL` links the privacy policy from the form.
