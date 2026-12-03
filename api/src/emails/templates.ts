@@ -4,7 +4,7 @@ export type TemplateId =
   | 'SLOT_ALLOCATED' | 'SLOT_ALLOCATED_WAITLISTED' | 'WAITLIST_PROMOTED' | 'COURT_CHANGED'
   | 'WITHDRAWAL_CONFIRMED' | 'REMOVED_BY_ADMIN' | 'COURTS_RELEASED'
   | 'SLOT_UNDER_STRENGTH' | 'SLOT_CANCELLED' | 'SLOT_UPDATED'
-  | 'MEMBERSHIP_VERIFY' | 'MEMBERSHIP_ALREADY_REGISTERED';
+  | 'MEMBERSHIP_VERIFY' | 'MEMBERSHIP_ALREADY_REGISTERED' | 'MEMBERSHIP_THANKS' | 'MEMBERSHIP_ADMIN_NOTICE';
 
 type Payload = Record<string, unknown>;
 
@@ -72,9 +72,23 @@ export function render(template: TemplateId, payload: Payload): { subject: strin
         subject: 'You are already registered with the club',
         text: `Hello ${str(payload, 'name')},\n\n`
           + 'Someone (probably you) just filled in a membership form with this email '
-          + 'address, but it is already registered with the club, so nothing new was created. '
-          + `To sign in, go to:\n\n${str(payload, 'url')}\n\n`
+          + 'address, but it is already registered with the club, so nothing new was created.\n\n'
+          + 'If you have any questions, reply to the club at titansmanchester@gmail.com. '
           + 'If this was not you, you can ignore this email.',
+      };
+
+    // Wording comes from api/templates/membership-thanks.txt, filled in when
+    // the email is queued, so the club can change it without a code change.
+    case 'MEMBERSHIP_THANKS':
+      return { subject: str(payload, 'subject'), text: str(payload, 'text') };
+
+    case 'MEMBERSHIP_ADMIN_NOTICE':
+      return {
+        subject: `New membership form: ${str(payload, 'name')}`,
+        text: `${str(payload, 'name')} (${str(payload, 'email')}) has sent a membership form `
+          + 'and confirmed their email address.\n\n'
+          + 'They are listed as Deactivated in Admin → Players, where the Membership form tab shows '
+          + 'everything they filled in. To accept them, open them and choose Reactivate with a rank and category.',
       };
 
     case 'REGISTRATION_RECEIVED':

@@ -5,7 +5,7 @@
  * the throwaway `badminton_test` database (see vitest.integration.config.ts).
  * Every table there is emptied before the suite starts.
  */
-import { readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -21,7 +21,7 @@ import type { BookingRules } from '../../src/domain/bookingRules.js';
 import type { BookingEntry, PlayerDoc, SlotDoc } from '../../src/domain/types.js';
 
 const TABLES = [
-  'membership_applications', 'used_captchas',
+  'member_details', 'membership_applications', 'used_captchas',
   'bookings', 'account_lines', 'auth_tokens', 'login_rate_limits', 'outbox', 'rate_periods', 'settings', 'app_settings',
   'slots', 'players', 'venues', 'categories',
 ];
@@ -557,5 +557,74 @@ describe('membership form from another site', () => {
     const res = await fetch(`${base}/membership`);
     expect(res.headers.get('x-frame-options')).toBe('DENY');
     expect(res.headers.get('content-security-policy')).toBeNull();
+  });
+});
+
+describe('membership registration', () => {
+  const email = 'newmember@example.com';
+  const json = { 'content-type': 'application/json' };
+
+  function mail(template: string): string[] {
+    return readdirSync(MAIL_DIR)
+      .filter((f) => f.endsWith(`-${template}.txt`))
+      .map((f) => readFileSync(`${MAIL_DIR}/${f}`, 'utf8'));
+  }
+
+  it('adds a confirmed applicant as deactivated, with every form field in member_details, and thanks them', async () => {
+    rmSync(MAIL_DIR, { recursive: true, force: true });
+    const { captcha } = await (await fetch(`${base}/api/membership/form`)).json() as { captcha: { question: string; token: string } };
+    const answer = captcha.question.split(' + ').map(Number).reduce((a, b) => a + b, 0);
+    const form = {
+      applicant: {
+        firstName: 'Nina', lastName: 'New', mobile: '07700 900111', homePhone: '0161 496 0000', email,
+        dateOfBirth: '1995-06-15', address: '2 Low Road\nManchester', postcode: 'm2 2bb',
+      },
+      emergency: { firstName: 'Ned', lastName: 'New', mobile: '07700 900222', homePhone: '', email: 'ned@example.com' },
+      health: {
+        activityRestrictions: 'no', activityRestrictionsDetails: '', medicalConditions: 'yes',
+        medicalConditionsDetails: 'Asthma', medication: 'Inhaler', allergies: 'yes', allergiesDetails: 'Peanuts',
+      },
+      consents: { rules: true, privacy: true, truthful: true },
+      signature: 'Nina New', captchaToken: captcha.token, captchaAnswer: answer, website: '',
+    };
+    const applied = await fetch(`${base}/api/membership/apply`, { method: 'POST', headers: json, body: JSON.stringify(form) });
+    expect(applied.status).toBe(202);
+
+    // Nobody is registered until the address is confirmed.
+    expect(await select('SELECT id FROM players WHERE email = ?', [email])).toHaveLength(0);
+    const [verifyMail] = mail('MEMBERSHIP_VERIFY');
+    const token = /token=([\w-]+)/.exec(verifyMail!)![1];
+    const verified = await fetch(`${base}/api/membership/verify`, { method: 'POST', headers: json, body: JSON.stringify({ token }) });
+    expect(await verified.json()).toEqual({ status: 'verified' });
+
+    const [player] = await select<{ id: string; status: string; player_rank: number | null }>(
+      'SELECT id, status, player_rank FROM players WHERE email = ?', [email],
+    );
+    expect(player).toMatchObject({ status: 'DEACTIVATED', player_rank: null });
+    const [details] = await select<Record<string, unknown>>('SELECT * FROM member_details WHERE player_id = ?', [player!.id]);
+    expect(details).toMatchObject({
+      first_name: 'Nina', last_name: 'New', home_phone: '0161 496 0000', date_of_birth: '1995-06-15',
+      postcode: 'M2 2BB', emergency_email: 'ned@example.com', emergency_home_phone: null,
+      activity_restrictions: 0, activity_restrictions_details: null, medical_conditions: 1,
+      medical_conditions_details: 'Asthma', medication: 'Inhaler', allergies: 1, allergies_details: 'Peanuts',
+      consent_rules: 1, consent_privacy: 1, consent_truthful: 1, signature: 'Nina New',
+    });
+    // The pending form is gone once its details are stored.
+    expect(await select('SELECT id FROM membership_applications WHERE email = ?', [email])).toHaveLength(0);
+
+    // The applicant is thanked from the template, with no way to sign in.
+    const [thanks] = mail('MEMBERSHIP_THANKS');
+    expect(thanks).toContain('Thank you for registering');
+    expect(thanks).not.toMatch(/sign-in|auth\/callback/);
+    // A deactivated member is never sent a sign-in link.
+    rmSync(MAIL_DIR, { recursive: true, force: true });
+    await fetch(`${base}/api/auth/request-link`, { method: 'POST', headers: json, body: JSON.stringify({ email }) });
+    expect(existsSync(MAIL_DIR) ? readdirSync(MAIL_DIR).filter((f) => f.includes('MAGIC_LINK')) : []).toHaveLength(0);
+
+    // The admin view reads the stored columns back.
+    const view = await call('GET', `/manage/players/${player!.id}/membership`, 'admin');
+    expect(view.status).toBe(200);
+    expect(view.body.form.applicant).toMatchObject({ email, dateOfBirth: '1995-06-15', postcode: 'M2 2BB' });
+    expect(view.body.form.health).toMatchObject({ medicalConditions: 'yes', allergiesDetails: 'Peanuts' });
   });
 });

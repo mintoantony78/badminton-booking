@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { ageOn, captchaQuestion, validateMembershipForm } from '../../src/domain/membership.js';
+import { ageOn, captchaQuestion, fillEmailTemplate, validateMembershipForm } from '../../src/domain/membership.js';
 
 const TODAY = new Date('2026-12-03T12:00:00Z');
 
@@ -82,3 +82,20 @@ describe('captchaQuestion', () => {
     expect(captchaQuestion(() => 0.9999)).toEqual({ a: 4, b: 4 });
   });
 });
+
+describe('fillEmailTemplate', () => {
+  it('skips notes, reads the subject, and fills placeholders', () => {
+    const out = fillEmailTemplate(
+      '# a note\r\nSubject: Hi {firstName}\r\n\r\nDear {firstName} {lastName},\n\nThanks. {unknown}\n',
+      { firstName: 'Asha', lastName: 'Patel' },
+    );
+    expect(out).toEqual({ subject: 'Hi Asha', text: 'Dear Asha Patel,\n\nThanks. {unknown}' });
+  });
+
+  it('refuses a template with no subject line or no body', () => {
+    expect(fillEmailTemplate('Dear {firstName}', {})).toBeNull();
+    expect(fillEmailTemplate('Subject: Hi\n\n', {})).toBeNull();
+    expect(fillEmailTemplate('', {})).toBeNull();
+  });
+});
+

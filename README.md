@@ -749,12 +749,28 @@ creates or updates a member directly in the database; see
 1. The applicant fills it in and answers a small sum (the captcha).
 2. The API checks it, stores it as UNVERIFIED and emails a link to the
    address given. Nothing reaches the admins yet.
-3. Opening the link and pressing **Confirm my email** creates a PENDING
-   player, and admins are notified as for any registration. The full form,
-   including health answers, is under **Admin → Players → member → Membership form**.
+3. Opening the link and pressing **Confirm my email** adds them to `players`
+   as **Deactivated** (no rank, cannot sign in or book) and stores every form
+   field in its own column in `member_details`. They are emailed a "thank you
+   for registering, we will get back to you" message, with no sign-in link,
+   and admins get a "new membership form" email.
+4. To accept a member, an admin opens them in **Admin → Players** (the
+   **Membership form** tab shows everything they filled in, including health
+   answers) and chooses **Reactivate** with a rank and category. Only then
+   can they sign in and book.
 
+Addresses in `ADMIN_EMAILS` are let straight in as approved admins instead.
 Unconfirmed forms are deleted by the cutoff tick once their 24-hour link
 expires.
+
+**Changing the thank-you email.** Its wording is in
+`api/templates/membership-thanks.txt`: a `Subject:` line, a blank line, then
+the body, with `{firstName}`, `{lastName}`, `{fullName}` and `{email}`
+filled in. The file is read for every email, so an edit applies at once
+with no restart. A redeploy from Git puts back the repository's copy, so
+either change it in the repository, or keep your own copy outside the app
+folder and point `MEMBERSHIP_THANKS_TEMPLATE` at it. If the file is missing
+or has no `Subject:` line, built-in wording is used and the server log says so.
 
 **Using it on the club's public website (no iframe).** The website shows its
 own form and posts it straight to this API. Set `MEMBERSHIP_ALLOWED_ORIGINS`

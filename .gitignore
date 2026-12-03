@@ -7,3 +7,6 @@ local.settings.json
 .claude/worktrees/
 .superpowers/
 .local/
+# Deployment env files hold real secrets
+.env.*
+!.env.example

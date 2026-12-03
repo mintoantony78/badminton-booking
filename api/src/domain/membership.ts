@@ -157,6 +157,29 @@ export function validateMembershipForm(
   };
 }
 
+/**
+ * Turn an editable email template into a subject and body. Lines starting
+ * with # are notes; the first other line must be "Subject: …", and the body
+ * is everything after it, with leading blank lines dropped. `{name}`
+ * placeholders are replaced from `values`; unknown ones are left as typed.
+ * Returns null when there is no subject line or no body.
+ */
+export function fillEmailTemplate(
+  source: string,
+  values: Record<string, string>,
+): { subject: string; text: string } | null {
+  const lines = source.replace(/^﻿/, '').split(/\r?\n/).filter((line) => !line.startsWith('#'));
+  const first = lines.findIndex((line) => line.trim() !== '');
+  if (first === -1) return null;
+  const match = /^Subject:\s*(.+)$/i.exec(lines[first]!.trim());
+  if (!match) return null;
+  const fill = (text: string): string =>
+    text.replace(/\{(\w+)\}/g, (whole, key: string) => (key in values ? values[key]! : whole));
+  const text = lines.slice(first + 1).join('\n').replace(/^\s*\n/, '').trimEnd();
+  if (!text) return null;
+  return { subject: fill(match[1]!.trim()), text: fill(text) };
+}
+
 /** A sum of two numbers from 1 to 4, as the captcha asks it. */
 export function captchaQuestion(random: () => number = Math.random): { a: number; b: number } {
   const pick = (): number => 1 + Math.floor(random() * 4);
