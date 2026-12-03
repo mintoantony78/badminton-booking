@@ -25,7 +25,8 @@ describe('captcha', () => {
   it('accepts the right answer exactly once', async () => {
     const { question, token } = issueCaptcha();
     expect(question).toMatch(/^[1-4] \+ [1-4]$/);
-    expect(token).not.toContain(String(answerOf(question)) + '.'); // the answer is not readable from the token
+    // The answer is never one of the token's parts.
+    expect(token.split('.')).not.toContain(String(answerOf(question)));
     expect(await redeemCaptcha(token, String(answerOf(question)))).toBe(true);
     expect(await redeemCaptcha(token, answerOf(question))).toBe(false);
   });
