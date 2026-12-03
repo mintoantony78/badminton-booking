@@ -19,6 +19,7 @@ import { opensAt } from '../../src/domain/rules.js';
 import type { BookingEntry, PlayerDoc, SlotDoc } from '../../src/domain/types.js';
 
 const TABLES = [
+  'membership_applications', 'used_captchas',
   'bookings', 'account_lines', 'auth_tokens', 'login_rate_limits', 'outbox', 'rate_periods', 'settings', 'app_settings',
   'slots', 'players', 'venues', 'categories',
 ];

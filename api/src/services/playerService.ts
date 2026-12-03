@@ -79,9 +79,18 @@ export async function registerPlayer(input: {
 }
 
 /** Count this request against the address's hourly bucket, atomically. */
-async function rateLimited(email: string): Promise<boolean> {
+function rateLimited(email: string): Promise<boolean> {
+  return overHourlyLimit('rl', email, RATE_LIMIT_PER_HOUR);
+}
+
+/**
+ * Count one hit against `key`'s bucket for the current hour, atomically, and
+ * say whether it is now over `perHour`. `scope` keeps unrelated limits apart;
+ * the key is hashed, so neither addresses nor IPs are stored in the clear.
+ */
+export async function overHourlyLimit(scope: string, key: string, perHour: number): Promise<boolean> {
   const hour = Math.floor(Date.now() / HOUR_MS);
-  const bucket = `rl_${sha256(email)}_${hour}`;
+  const bucket = `${scope}_${sha256(key)}_${hour}`;
   return transaction(async (conn) => {
     await run(
       'INSERT INTO login_rate_limits (bucket, hits, expires_at) VALUES (?, 1, ?) ON DUPLICATE KEY UPDATE hits = hits + 1',
@@ -89,7 +98,7 @@ async function rateLimited(email: string): Promise<boolean> {
       conn,
     );
     const [row] = await select<{ hits: number }>('SELECT hits FROM login_rate_limits WHERE bucket = ?', [bucket], conn);
-    return (row?.hits ?? 0) > RATE_LIMIT_PER_HOUR;
+    return (row?.hits ?? 0) > perHour;
   });
 }
 
@@ -151,4 +160,8 @@ export async function sweepExpiredAuth(now: Date = new Date()): Promise<void> {
   const cutoff = toSqlTime(now.toISOString());
   await run('DELETE FROM auth_tokens WHERE expires_at <= ?', [cutoff]);
   await run('DELETE FROM login_rate_limits WHERE expires_at <= ?', [cutoff]);
+  await run('DELETE FROM used_captchas WHERE expires_at <= ?', [cutoff]);
+  // Forms whose emailed link was never clicked: nobody is coming back for
+  // them, and they hold health details that must not be kept for nothing.
+  await run("DELETE FROM membership_applications WHERE status = 'UNVERIFIED' AND token_expires_at <= ?", [cutoff]);
 }

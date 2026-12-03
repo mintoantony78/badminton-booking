@@ -740,3 +740,34 @@ if neither is chosen it is recorded as cancelled when it ends.
 `npm run manage-account -- --email x@example.com --name "X" --role admin`
 creates or updates a member directly in the database; see
 `.claude/skills/manage-account/SKILL.md` for every option.
+
+## Membership form
+
+`/membership` is the club's membership form (from
+`docs/MembershipFormFinal-Ver-1.docx`), open to anyone, signed in or not.
+
+1. The applicant fills it in and answers a small sum (the captcha).
+2. The API checks it, stores it as UNVERIFIED and emails a link to the
+   address given. Nothing reaches the admins yet.
+3. Opening the link and pressing **Confirm my email** creates a PENDING
+   player, and admins are notified as for any registration. The full form,
+   including health answers, is under **Admin → Players → member → Membership form**.
+
+Unconfirmed forms are deleted by the cutoff tick once their 24-hour link
+expires.
+
+**Using it on the club's public website.** Set
+`MEMBERSHIP_ALLOWED_ORIGINS` in `api/.env` to the club website's origins (live: `https://www.titansmanchester.co.uk` and `https://titansmanchester.co.uk`; test: `https://test.titansmanchester.co.uk`), then either:
+
+- embed this app's page: `<iframe src="https://book.titansmanchester.co.uk/membership?embed=1" style="width:100%;height:2600px;border:0"></iframe>`, or
+- host your own copy: `public-site/membership-form.html` is a standalone page
+  (`API_BASE` at the bottom is already set to https://book.titansmanchester.co.uk) that you can restyle freely; it posts to the same API.
+
+**Security.** Only the listed origins may frame `/membership` or call
+`/api/membership/*` cross-origin, and never with cookies; every other page
+still refuses to be framed. Submissions are limited to 10 an hour per IP
+address and 3 verification emails an hour per email address. The captcha is
+HMAC-signed, expires in 10 minutes and works once. A hidden honeypot field
+catches form-filling bots. The response never reveals whether an address is
+already a member. Verification tokens are stored only as hashes and work once.
+Optional: `MEMBERSHIP_PRIVACY_URL` links the privacy policy from the form.

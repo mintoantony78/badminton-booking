@@ -85,6 +85,7 @@ describe('render', () => {
       'SLOT_ALLOCATED', 'SLOT_ALLOCATED_WAITLISTED', 'WAITLIST_PROMOTED', 'COURT_CHANGED',
       'WITHDRAWAL_CONFIRMED', 'REMOVED_BY_ADMIN', 'COURTS_RELEASED',
       'SLOT_UNDER_STRENGTH', 'SLOT_CANCELLED', 'SLOT_UPDATED',
+      'MEMBERSHIP_VERIFY', 'MEMBERSHIP_ALREADY_REGISTERED',
     ] as const;
     for (const id of ids) {
       const out = render(id, {

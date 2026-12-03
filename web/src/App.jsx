@@ -7,6 +7,7 @@ import { Toasts } from './components/Toasts.jsx';
 import { ConfirmHost } from './components/Modal.jsx';
 import { UnreachableCard } from './components/common.jsx';
 import { SignInPage, StatusPage } from './pages/SignIn.jsx';
+import { MembershipRoutes } from './pages/Membership.jsx';
 import { AccountPage } from './pages/Account.jsx';
 import { HistoryPage } from './pages/History.jsx';
 import { SlotsPage } from './pages/Slots.jsx';
@@ -114,14 +115,20 @@ export function App() {
 
   const session = useMemo(() => ({ me: me ?? null, signedOut, signOut }), [me, signedOut, signOut]);
 
+  // The membership form is public: it works signed in or out, and needs
+  // nothing from /me. `?embed=1` is the club website's iframe, so no header.
+  const membership = location.pathname.startsWith('/membership');
+  const embedded = membership && new URLSearchParams(location.search).get('embed') === '1';
+
   let content;
-  if (failure) content = <UnreachableCard error={failure} onRetry={() => setAttempt((n) => n + 1)} />;
+  if (membership) content = <MembershipRoutes />;
+  else if (failure) content = <UnreachableCard error={failure} onRetry={() => setAttempt((n) => n + 1)} />;
   else if (me === undefined) content = 'Loading…';
   else content = <Pages me={me} />;
 
   return (
     <SessionContext.Provider value={session}>
-      <Header me={me} onSignOut={signOut} />
+      {!embedded && <Header me={me} onSignOut={signOut} />}
       <main id="app">{content}</main>
       <Toasts />
       <ConfirmHost />

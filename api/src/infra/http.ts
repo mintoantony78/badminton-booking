@@ -10,6 +10,8 @@ export interface HttpRequest {
   url: string;
   headers: { get(name: string): string | null };
   params: Record<string, string | undefined>;
+  /** The caller's address, as Express reports it (honours TRUST_PROXY). */
+  ip?: string;
   /** The parsed JSON body; rejects when the body is missing or not JSON. */
   json(): Promise<unknown>;
 }

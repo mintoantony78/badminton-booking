@@ -41,6 +41,7 @@ export function SignInPage() {
         <button type="submit">Email me a link</button>
       </form>
       <p className={status.cls}>{status.text}</p>
+      <p className="muted">Not a member yet? <Link to="/membership">Fill in the membership form</Link>.</p>
     </div>
   );
 }

@@ -3,7 +3,8 @@ export type TemplateId =
   | 'REGISTRATION_APPROVED' | 'REGISTRATION_REJECTED' | 'BOOKING_ACK'
   | 'SLOT_ALLOCATED' | 'SLOT_ALLOCATED_WAITLISTED' | 'WAITLIST_PROMOTED' | 'COURT_CHANGED'
   | 'WITHDRAWAL_CONFIRMED' | 'REMOVED_BY_ADMIN' | 'COURTS_RELEASED'
-  | 'SLOT_UNDER_STRENGTH' | 'SLOT_CANCELLED' | 'SLOT_UPDATED';
+  | 'SLOT_UNDER_STRENGTH' | 'SLOT_CANCELLED' | 'SLOT_UPDATED'
+  | 'MEMBERSHIP_VERIFY' | 'MEMBERSHIP_ALREADY_REGISTERED';
 
 type Payload = Record<string, unknown>;
 
@@ -53,6 +54,27 @@ export function render(template: TemplateId, payload: Payload): { subject: strin
         text: `Sign in to court booking:\n\n${str(payload, 'url')}\n\n`
           + 'This link works once and expires in 15 minutes. '
           + 'If you did not ask to sign in, ignore this email.',
+      };
+
+    case 'MEMBERSHIP_VERIFY':
+      return {
+        subject: 'Confirm your email to complete your membership form',
+        text: `Hello ${str(payload, 'name')},\n\n`
+          + 'Thank you for applying to join the club. To confirm this is your email '
+          + 'address and send your form to the club admin team, open this link:\n\n'
+          + `${str(payload, 'url')}\n\n`
+          + 'The link works once and expires in 24 hours. If you did not fill in a '
+          + 'membership form, ignore this email and nothing will be kept.',
+      };
+
+    case 'MEMBERSHIP_ALREADY_REGISTERED':
+      return {
+        subject: 'You are already registered with the club',
+        text: `Hello ${str(payload, 'name')},\n\n`
+          + 'Someone (probably you) just filled in a membership form with this email '
+          + 'address, but it is already registered with the club, so nothing new was created. '
+          + `To sign in, go to:\n\n${str(payload, 'url')}\n\n`
+          + 'If this was not you, you can ignore this email.',
       };
 
     case 'REGISTRATION_RECEIVED':
