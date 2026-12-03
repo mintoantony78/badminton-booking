@@ -16,12 +16,22 @@ import { insertSlot, readSlot } from '../../src/infra/slots.js';
 import { saveCategory, saveVenue } from '../../src/infra/taxonomy.js';
 import { runTick } from '../../src/services/tickService.js';
 import { opensAt } from '../../src/domain/rules.js';
+import { saveBookingRules } from '../../src/infra/settings.js';
+import type { BookingRules } from '../../src/domain/bookingRules.js';
 import type { BookingEntry, PlayerDoc, SlotDoc } from '../../src/domain/types.js';
 
 const TABLES = [
+  'membership_applications', 'used_captchas',
   'bookings', 'account_lines', 'auth_tokens', 'login_rate_limits', 'outbox', 'rate_periods', 'settings', 'app_settings',
   'slots', 'players', 'venues', 'categories',
 ];
+/**
+ * The suite's booking rules: the club defaults, but with a 14-day window. With
+ * the default 8 days, from Thursday evening until Friday's release nothing
+ * more than a day ahead is open yet, so bookableStart() found no time and the
+ * suite failed on that one evening a week.
+ */
+const TEST_RULES: BookingRules = { releaseWeekday: 5, releaseTime: '00:00', windowDays: 14, closeHours: 24 };
 const DEV_KEY = 'integration-dev-key';
 const MAIL_DIR = '.local/mail';
 
@@ -49,6 +59,7 @@ beforeAll(async () => {
   await saveCategory({ id: 'cat-a', name: 'Advanced', sortOrder: 1 });
   await saveCategory({ id: 'cat-b', name: 'Beginner', sortOrder: 2 });
   await saveVenue({ id: 'venue-a', name: 'Hall A', defaultCourtCount: 2 });
+  await saveBookingRules(TEST_RULES, 'p_admin');
   await upsertPlayer(player('admin', 6, { isAdmin: true }));
   for (const [name, rank] of Object.entries(RANKS)) await upsertPlayer(player(name, rank));
 
@@ -108,7 +119,7 @@ function bookableStart(hourOffset = 0): string {
   for (let h = 30; h < 24 * 8; h++) {
     const at = new Date(now + (h + hourOffset) * 3_600_000);
     at.setUTCMinutes(0, 0, 0);
-    if (Date.parse(opensAt({ startsAt: at.toISOString() })) <= now) return at.toISOString();
+    if (Date.parse(opensAt({ startsAt: at.toISOString() }, TEST_RULES)) <= now) return at.toISOString();
   }
   throw new Error('no bookable time found');
 }
@@ -439,14 +450,20 @@ describe('cron tick', () => {
 
 describe('booking settings', () => {
   it('are for admins, start at the long-standing defaults, and refuse what would break booking', async () => {
-    expect((await call('GET', '/manage/settings/booking', 'bo')).status).toBe(403);
-    const current = (await call('GET', '/manage/settings/booking', 'admin')).body;
-    expect(current.rules).toEqual({ releaseWeekday: 5, releaseTime: '00:00', windowDays: 8, closeHours: 24 });
-    expect(current.preview.nextRelease).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    // Nothing saved means the defaults; the suite's own rules come back after.
+    await run("DELETE FROM app_settings WHERE name = 'booking'");
+    try {
+      expect((await call('GET', '/manage/settings/booking', 'bo')).status).toBe(403);
+      const current = (await call('GET', '/manage/settings/booking', 'admin')).body;
+      expect(current.rules).toEqual({ releaseWeekday: 5, releaseTime: '00:00', windowDays: 8, closeHours: 24 });
+      expect(current.preview.nextRelease).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 
-    expect((await call('POST', '/manage/settings/booking', 'admin', { windowDays: 3 })).status).toBe(400);
-    expect((await call('POST', '/manage/settings/booking', 'admin', { releaseTime: '25:00' })).status).toBe(400);
-    expect((await call('POST', '/manage/settings/booking', 'bo', { closeHours: 6 })).status).toBe(403);
+      expect((await call('POST', '/manage/settings/booking', 'admin', { windowDays: 3 })).status).toBe(400);
+      expect((await call('POST', '/manage/settings/booking', 'admin', { releaseTime: '25:00' })).status).toBe(400);
+      expect((await call('POST', '/manage/settings/booking', 'bo', { closeHours: 6 })).status).toBe(403);
+    } finally {
+      await saveBookingRules(TEST_RULES, 'p_admin');
+    }
   });
 
   it('change when booking closes for every slot at once', async () => {
@@ -466,7 +483,7 @@ describe('booking settings', () => {
       expect(listed.visibleUntil).toMatch(/^\d{4}-\d{2}-\d{2}T/);
       expect((await call('GET', '/slots', 'admin')).body.visibleUntil).toBeNull();
     } finally {
-      await call('POST', '/manage/settings/booking', 'admin', { releaseWeekday: 5, releaseTime: '00:00', windowDays: 8, closeHours: 24 });
+      await call('POST', '/manage/settings/booking', 'admin', TEST_RULES);
     }
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { del, failed, get, patch, post } from '../../lib/api.js';
-import { day, daysAgo, isoDay } from '../../lib/dates.js';
+import { dateText, day, daysAgo, isoDay } from '../../lib/dates.js';
 import { usePageData } from '../../lib/hooks.js';
 import { balanceClass, hoursText, METHOD_TEXT, parsePounds, pounds } from '../../lib/money.js';
 import { useSession } from '../../session.jsx';
@@ -293,6 +293,72 @@ function DetailsTab({ existing, categories, self, onClose, onChanged }) {
   );
 }
 
+const YES_NO = { yes: 'Yes', no: 'No' };
+
+/** The membership form the member filled in, read-only. It holds health details: admins only. */
+function MembershipTab({ player }) {
+  const [data, setData] = useState(undefined);
+  const [message, setMessage] = useState(null);
+
+  useEffect(() => {
+    let live = true;
+    get(`/manage/players/${encodeURIComponent(player.id)}/membership`).then(
+      (answer) => { if (live) setData(answer); },
+      (e) => {
+        if (!live) return;
+        if (e?.status === 404) setData(null);
+        else setMessage({ cls: 'error', text: failed(e) });
+      },
+    );
+    return () => { live = false; };
+  }, [player.id]);
+
+  if (message) return <Message value={message} />;
+  if (data === undefined) return <p className="muted">Loading…</p>;
+  if (data === null) {
+    return <p className="muted">No membership form on file. Members added by an admin, or registered before the form existed, have none.</p>;
+  }
+
+  const { applicant: a, emergency: e, health: h, signature } = data.form;
+  const contact = (c) => [
+    ['Name', `${c.firstName} ${c.lastName}`], ['Mobile', c.mobile],
+    ['Home phone', c.homePhone || '—'], ['Email', c.email || '—'],
+  ];
+  const answer = (yn, details) => (yn === 'yes' ? `Yes — ${details}` : YES_NO[yn] ?? '—');
+  const groups = [
+    ['Personal details', [
+      ...contact(a), ['Date of birth', dateText(a.dateOfBirth)], ['Address', a.address], ['Postcode', a.postcode],
+    ]],
+    ['Emergency contact', contact(e)],
+    ['Health', [
+      ['Activities they cannot do', answer(h.activityRestrictions, h.activityRestrictionsDetails)],
+      ['Disabilities or medical conditions', answer(h.medicalConditions, h.medicalConditionsDetails)],
+      ['Medication', h.medication || '—'],
+      ['Allergies', answer(h.allergies, h.allergiesDetails)],
+    ]],
+    ['Consent', [
+      ['Rules, privacy policy, information true', 'All accepted'],
+      ['Signed', `${signature}, ${day(data.submittedAt)}`],
+      ['Email confirmed', data.verifiedAt ? day(data.verifiedAt) : '—'],
+    ]],
+  ];
+
+  return (
+    <div className="membership-record">
+      {groups.map(([title, rows]) => (
+        <div key={title}>
+          <h3>{title}</h3>
+          <dl>
+            {rows.map(([label, value]) => (
+              <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+            ))}
+          </dl>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Tab({ id, icon, label, current, onSelect }) {
   return (
     <button type="button" className={current === id ? 'tab tab-on' : 'tab'} onClick={() => onSelect(id)}>
@@ -313,6 +379,7 @@ function PlayerModal({ existing, categories, self, onClose, onChanged }) {
           <Tab id="details" icon="users" label="Details" current={tab} onSelect={setTab} />
           <Tab id="history" icon="history" label="Playing history" current={tab} onSelect={setTab} />
           <Tab id="account" icon="clock" label="Account" current={tab} onSelect={setTab} />
+          <Tab id="membership" icon="bookmark" label="Membership form" current={tab} onSelect={setTab} />
         </div>
       )}
       {tab === 'details' && (
@@ -320,6 +387,7 @@ function PlayerModal({ existing, categories, self, onClose, onChanged }) {
       )}
       {tab === 'history' && <HistoryTab player={existing} />}
       {tab === 'account' && <AccountTab player={existing} onChanged={onChanged} />}
+      {tab === 'membership' && <MembershipTab player={existing} />}
     </Modal>
   );
 }

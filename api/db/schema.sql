@@ -164,3 +164,38 @@ CREATE TABLE IF NOT EXISTS app_settings (
   updated_at  DATETIME(3) NULL,
   PRIMARY KEY (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- A membership form, as submitted from /membership (or a copy of the form on
+-- the club's public website). It stays UNVERIFIED until the applicant clicks
+-- the link emailed to them; only then is a PENDING player created for an admin
+-- to approve. `details` holds the whole form, including the health questions,
+-- so it is only ever shown to admins. An UNVERIFIED row whose link has expired
+-- is deleted by the cutoff tick, and a player's form goes when they do.
+CREATE TABLE IF NOT EXISTS membership_applications (
+  id                VARCHAR(64)  NOT NULL,
+  email             VARCHAR(320) NOT NULL,
+  name              VARCHAR(200) NOT NULL,
+  details           JSON         NOT NULL,
+  status            ENUM('UNVERIFIED','VERIFIED') NOT NULL,
+  token_hash        CHAR(64)     NULL,
+  token_expires_at  DATETIME(3)  NOT NULL,
+  submitted_ip      VARCHAR(64)  NULL,
+  created_at        DATETIME(3)  NOT NULL,
+  verified_at       DATETIME(3)  NULL,
+  player_id         VARCHAR(64)  NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_membership_token (token_hash),
+  KEY ix_membership_email (email),
+  KEY ix_membership_expiry (status, token_expires_at),
+  KEY ix_membership_player (player_id),
+  CONSTRAINT fk_membership_player FOREIGN KEY (player_id) REFERENCES players (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Captcha challenges already answered, so one solved challenge cannot be
+-- replayed for a second submission. Swept by the cutoff tick once expired.
+CREATE TABLE IF NOT EXISTS used_captchas (
+  nonce       CHAR(32)     NOT NULL,
+  expires_at  DATETIME(3)  NOT NULL,
+  PRIMARY KEY (nonce),
+  KEY ix_used_captchas_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

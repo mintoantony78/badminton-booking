@@ -19,6 +19,7 @@ import './routes/history.js';
 import './routes/billing.js';
 import './routes/cron.js';
 import './routes/settings.js';
+import './routes/membership.js';
 
 /**
  * The built React app: WEB_DIR if set, else api/public, which `npm run build`
@@ -39,6 +40,7 @@ function adapt(handler: Handler) {
       url: `${req.protocol}://${req.get('host') ?? 'localhost'}${req.originalUrl}`,
       headers: { get: (name) => req.get(name) ?? null },
       params: req.params as Record<string, string>,
+      ...(req.ip ? { ip: req.ip } : {}),
       json: async () => JSON.parse(body.toString('utf8')) as unknown,
     };
     try {
@@ -53,6 +55,19 @@ function adapt(handler: Handler) {
   };
 }
 
+/**
+ * Origins of other sites (the club's public website) allowed to use the
+ * membership form: to call /api/membership/* from their own copy of the form,
+ * and to show this app's /membership page in an iframe. Comma-separated full
+ * origins, e.g. `https://www.example-club.org`. Empty means neither.
+ */
+function membershipOrigins(): string[] {
+  return (process.env.MEMBERSHIP_ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/$/, ''))
+    .filter((o) => /^https?:\/\/[^/\s]+$/.test(o));
+}
+
 const FOREIGN_KEY_MISSING = 'ER_NO_REFERENCED_ROW_2';
 const FOREIGN_KEY_IN_USE = 'ER_ROW_IS_REFERENCED_2';
 
@@ -61,11 +76,37 @@ export function createApp(): express.Express {
   app.disable('x-powered-by');
   app.set('trust proxy', process.env.TRUST_PROXY === '1');
 
+  const allowedOrigins = membershipOrigins();
+
   // The same headers the original Static Web Apps config set globally.
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('X-Frame-Options', 'DENY');
+    // Every page refuses to be framed, except the membership form, which the
+    // listed origins (and only they) may embed. Its app bundle is the same
+    // one the rest of the site uses, but the session cookie is SameSite, so a
+    // framed page is never signed in.
+    if (req.path.startsWith('/membership') && allowedOrigins.length > 0) {
+      res.setHeader('Content-Security-Policy', `frame-ancestors 'self' ${allowedOrigins.join(' ')}`);
+    } else {
+      res.setHeader('X-Frame-Options', 'DENY');
+    }
+    next();
+  });
+
+  // CORS for the public membership routes only, and only for listed origins.
+  // No credentials are allowed: these routes take no cookie, so a page on
+  // another site can submit a form but never act as anyone.
+  app.use('/api/membership', (req, res, next) => {
+    const origin = req.get('origin');
+    if (origin && allowedOrigins.includes(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Max-Age', '600');
+    }
+    res.setHeader('Vary', 'Origin');
+    if (req.method === 'OPTIONS') { res.status(204).end(); return; }
     next();
   });
 

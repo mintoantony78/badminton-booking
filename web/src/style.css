@@ -1435,3 +1435,66 @@ thead th button.th-sort:focus-visible { outline: 2px solid var(--stroke-bright);
   background: rgba(255, 184, 77, 0.08);
 }
 .decision p { margin: 0 0 0.4rem; }
+
+/* ---------- membership form ---------- */
+
+.membership { max-width: 52rem; margin: 0 auto; }
+.membership h3 { margin-top: 1rem; }
+.membership h3:first-child { margin-top: 0; }
+
+textarea {
+  font: inherit;
+  font-size: 0.92rem;
+  color: var(--text);
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--stroke);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.28);
+  resize: vertical;
+}
+
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.32);
+}
+
+.membership .form-field + .form-field,
+.health-question .form-field { margin-top: 0.75rem; }
+
+.health-question { margin-bottom: 1rem; }
+.health-question p { margin: 0 0 0.35rem; }
+.yes-no { display: flex; gap: 1.5rem; }
+.yes-no .form-check { padding-bottom: 0; }
+
+input[type="radio"] {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--accent);
+}
+
+.rules li { margin-bottom: 0.6rem; line-height: 1.5; }
+.rules strong { color: var(--text); }
+
+.membership .consent {
+  align-items: flex-start;
+  padding: 0.4rem 0;
+  line-height: 1.45;
+}
+.membership .consent input { margin-top: 0.15rem; flex: none; }
+
+/* The honeypot: off-screen rather than display:none, which some bots skip. */
+.hp {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.membership-record h3 { margin-top: 1rem; }
+.membership-record dl { margin: 0; display: grid; gap: 0.35rem; }
+.membership-record dl > div { display: grid; grid-template-columns: minmax(8rem, 14rem) 1fr; gap: 0.75rem; }
+.membership-record dt { color: var(--text-dim); font-size: 0.88rem; }
+.membership-record dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Membership form — Manchester Titans Sporting Club</title>
+<!--
+  A standalone copy of the membership form for the club's public website.
+  It sends to the court booking app's API, which does all the checking, so
+  this page can be restyled or moved into the site's own template freely.
+
+  To use it:
+    1. API_BASE below is the booking app's address (no trailing slash).
+    2. On the booking app, add this site's origin to MEMBERSHIP_ALLOWED_ORIGINS
+       in api/.env, e.g. MEMBERSHIP_ALLOWED_ORIGINS=https://www.titansmanchester.co.uk,https://titansmanchester.co.uk,https://test.titansmanchester.co.uk
+       and restart it. Until you do, the browser will refuse to send the form.
+    3. Keep the hidden "website" field and the captcha: the API expects both.
+
+  The rules text matches web/src/lib/membershipRules.js; change both together.
+-->
+<style>
+  :root { --accent: #5b3fd9; --danger: #c0262d; --ok: #137a4b; --line: #d5d8e3; --dim: #5d6478; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1b1f2d; margin: 0; background: #f5f6fa; line-height: 1.45; }
+  .mf { max-width: 52rem; margin: 0 auto; padding: 1rem; }
+  .mf section { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 1.2rem 1.4rem; margin-bottom: 1rem; }
+  .mf h1 { font-size: 1.4rem; margin: 0 0 0.4rem; }
+  .mf h2 { font-size: 1.1rem; margin: 0 0 0.8rem; }
+  .mf h3 { font-size: 1rem; margin: 1.2rem 0 0.4rem; }
+  .mf .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.75rem; margin-bottom: 0.75rem; }
+  .mf label.f { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.8rem; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: 0.05em; }
+  .mf input[type=text], .mf input[type=email], .mf input[type=tel], .mf input[type=date], .mf textarea {
+    font: inherit; font-size: 0.95rem; color: inherit; text-transform: none; letter-spacing: normal; font-weight: 400;
+    padding: 0.5rem 0.65rem; border: 1px solid var(--line); border-radius: 8px; width: 100%; background: #fff; }
+  .mf textarea { resize: vertical; }
+  .mf input:focus, .mf textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .mf .q { margin: 0.9rem 0; }
+  .mf .q p { margin: 0 0 0.3rem; }
+  .mf .yn { display: flex; gap: 1.5rem; }
+  .mf .check { display: flex; gap: 0.5rem; align-items: flex-start; margin: 0.6rem 0; }
+  .mf .check input { margin-top: 0.25rem; }
+  .mf ol li { margin-bottom: 0.55rem; }
+  .mf .muted { color: var(--dim); font-size: 0.92rem; }
+  .mf .error { color: var(--danger); }
+  .mf button { font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 8px; padding: 0.65rem 1.3rem; cursor: pointer; }
+  .mf button:disabled { opacity: 0.6; cursor: default; }
+  .mf .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+  .mf [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="mf">
+  <form id="mf-form" novalidate>
+    <section>
+      <h1>Manchester Titans Sporting Club — membership form</h1>
+      <p class="muted">Fields marked * are required. We will review your form and confirm your membership by email.</p>
+    </section>
+
+    <section>
+      <h2>Personal details</h2>
+      <div class="grid">
+        <label class="f">First name *<input type="text" name="applicant.firstName" required maxlength="100" autocomplete="given-name"></label>
+        <label class="f">Last name *<input type="text" name="applicant.lastName" required maxlength="100" autocomplete="family-name"></label>
+        <label class="f">Mobile *<input type="tel" name="applicant.mobile" required maxlength="20" autocomplete="tel"></label>
+        <label class="f">Home phone<input type="tel" name="applicant.homePhone" maxlength="20"></label>
+        <label class="f">Email *<input type="email" name="applicant.email" required maxlength="254" autocomplete="email"></label>
+        <label class="f">Date of birth *<input type="date" name="applicant.dateOfBirth" required autocomplete="bday"></label>
+        <label class="f">Postcode *<input type="text" name="applicant.postcode" required maxlength="10" autocomplete="postal-code"></label>
+      </div>
+      <label class="f">Contact address *<textarea name="applicant.address" required rows="3" maxlength="500" autocomplete="street-address"></textarea></label>
+    </section>
+
+    <section>
+      <h2>Emergency contact details</h2>
+      <div class="grid">
+        <label class="f">First name *<input type="text" name="emergency.firstName" required maxlength="100" autocomplete="off"></label>
+        <label class="f">Last name *<input type="text" name="emergency.lastName" required maxlength="100" autocomplete="off"></label>
+        <label class="f">Mobile *<input type="tel" name="emergency.mobile" required maxlength="20" autocomplete="off"></label>
+        <label class="f">Home phone<input type="tel" name="emergency.homePhone" maxlength="20" autocomplete="off"></label>
+        <label class="f">Email<input type="email" name="emergency.email" maxlength="254" autocomplete="off"></label>
+      </div>
+    </section>
+
+    <section>
+      <h2>Health</h2>
+      <div class="q" data-q="activityRestrictions">
+        <p>Are there any activities in which you cannot participate? *</p>
+        <div class="yn"><label><input type="radio" name="health.activityRestrictions" value="yes" required> Yes</label><label><input type="radio" name="health.activityRestrictions" value="no"> No</label></div>
+        <label class="f" hidden>Please give details *<textarea name="health.activityRestrictionsDetails" rows="2" maxlength="1000"></textarea></label>
+      </div>
+      <div class="q" data-q="medicalConditions">
+        <p>Are there any disabilities or medical conditions to be aware of? *</p>
+        <div class="yn"><label><input type="radio" name="health.medicalConditions" value="yes" required> Yes</label><label><input type="radio" name="health.medicalConditions" value="no"> No</label></div>
+        <label class="f" hidden>Please give details *<textarea name="health.medicalConditionsDetails" rows="2" maxlength="1000"></textarea></label>
+      </div>
+      <label class="f">Details of medication required (e.g. pills, inhaler)<textarea name="health.medication" rows="2" maxlength="1000"></textarea></label>
+      <div class="q" data-q="allergies">
+        <p>Do you have any allergies? *</p>
+        <div class="yn"><label><input type="radio" name="health.allergies" value="yes" required> Yes</label><label><input type="radio" name="health.allergies" value="no"> No</label></div>
+        <label class="f" hidden>Please give details *<textarea name="health.allergiesDetails" rows="2" maxlength="1000"></textarea></label>
+      </div>
+    </section>
+
+    <section>
+      <h2>Membership rules and consent</h2>
+      <ol>
+        <li>Membership is available to anyone 18 years of age or older. You promise NOT to use to conduct any fraudulent activity or have more than one Membership at any time.</li>
+        <li>As a member of Manchester Titans Sports club, I understand the rules and responsibilities set by the club for its members and confirm that I will adhere to these whilst undertaking activities or representing the club. I understand that the club has the rights to initiate disciplinary procedure if found to be in violation.</li>
+        <li>I understand that Manchester Titans Sports club will ensure the welfare and safety of all its members and attempt to deliver all its activities in a safe and conducive environment. However, I understand it is my responsibility to maintain my own and other members safety whilst undertaking these activities or representing the club. I understand that the Club cannot be held accountable to any personal injury or accident caused during the activity.</li>
+        <li>I understand the membership fees of £25.00 and the yearly renewal fees of £10 are non-refundable.</li>
+        <li>I give consent to Manchester Titans Sports club taking of photographs, whilst undertaking activities and understand the club will take all possible steps to ensure these images are used solely for the purposes they are intended. If I ever become aware that these images are being used inappropriately, I should inform the Club Executive or Welfare Officer immediately.</li>
+        <li>I consent to my special category personal data provided to be shared with executive committee / coaches / coordinators for the purposes of the delivery of my safe participation in club activities. This data will not be shared or processed for any other purpose.</li>
+        <li>I give my consent that if an emergency medical situation arises, the organization / club may act for the administration of first aid and/or other medical treatment that in the opinion of a qualified medical practitioner may be necessary. I also understand that in such circumstances all reasonable steps will be taken.</li>
+        <li><strong>Complying with Applicable Laws</strong><br>As a Member I agree that I will not post or link to content or forward/copy any messages that contains illegal or indecent content, including defamatory, vilifying, or misleading and deceptive content on any of our Social Media Platform.</li>
+        <li><strong>Discrimination, Sexual Harassment, and Bullying</strong><br>The public in general, and Manchester Titans Sporting Club members, reflect a diverse set of customs, values, and points of view. So, I agree that I will not post or share any material that is offensive, harassing, discriminatory, embarrassing, intimidating, sexually explicit, bullying, hateful, racist, sexist, or otherwise inappropriate which is covered under EQUALITY ACT 2010.</li>
+      </ol>
+      <label class="check"><input type="checkbox" name="consents.rules" required> <span>I have read, understood, and accepted the rules for membership. *</span></label>
+
+      <h3>Cancellation policy</h3>
+      <p class="muted">You can cancel your membership with the club anytime by contacting the club admin team by email <a href="mailto:titansmanchester@gmail.com">titansmanchester@gmail.com</a>. However, any membership fee paid will be NON-REFUNDABLE.</p>
+
+      <h3>Privacy policy</h3>
+      <p class="muted">Please read our <span id="mf-privacy"><a href="/privacy" target="_blank">Privacy Policy</a></span> to understand how your information is used and shared.</p>
+      <label class="check"><input type="checkbox" name="consents.privacy" required> <span>I have read, understood, and accepted the privacy policy for membership. *</span></label>
+      <label class="check"><input type="checkbox" name="consents.truthful" required> <span>I confirm that the information given in this registration form is, to the best of my knowledge, true. *</span></label>
+    </section>
+
+    <section>
+      <h2>Sign and send</h2>
+      <div class="grid">
+        <label class="f">Full name (your signature) *<input type="text" name="signature" required maxlength="200" autocomplete="name"></label>
+        <label class="f"><span>Anti-spam check: what is <span id="mf-question">…</span>? *</span><input type="text" id="mf-answer" inputmode="numeric" required maxlength="2" autocomplete="off"></label>
+        <label class="hp" aria-hidden="true">Website <input type="text" id="mf-website" tabindex="-1" autocomplete="off"></label>
+      </div>
+      <button type="submit" id="mf-submit" disabled>Send my membership form</button>
+      <p id="mf-message" class="error" role="alert"></p>
+    </section>
+  </form>
+
+  <section id="mf-done" hidden>
+    <h2>Check your email</h2>
+    <p>We have sent a link to <strong id="mf-sent-to"></strong>. Open it to confirm your email address — your form only reaches the club admin team once you do. The link expires in 24 hours.</p>
+    <p class="muted">Nothing arrived? Check your spam folder, or fill in the form again.</p>
+  </section>
+</div>
+
+<script>
+(function () {
+  // The court booking app's address, with no trailing slash.
+  var API_BASE = 'https://book.titansmanchester.co.uk';
+
+  var form = document.getElementById('mf-form');
+  var message = document.getElementById('mf-message');
+  var submit = document.getElementById('mf-submit');
+  var answer = document.getElementById('mf-answer');
+  var captchaToken = null;
+
+  function show(text) { message.textContent = text || ''; }
+
+  function loadCaptcha() {
+    submit.disabled = true;
+    answer.value = '';
+    return fetch(API_BASE + '/api/membership/form', { credentials: 'omit' })
+      .then(function (res) { if (!res.ok) throw new Error('The form could not be loaded (' + res.status + ').'); return res.json(); })
+      .then(function (data) {
+        captchaToken = data.captcha.token;
+        document.getElementById('mf-question').textContent = data.captcha.question;
+        if (data.privacyPolicyUrl) {
+          var link = document.createElement('a');
+          link.href = data.privacyPolicyUrl; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          link.textContent = 'Privacy Policy';
+          var slot = document.getElementById('mf-privacy');
+          slot.textContent = ''; slot.appendChild(link);
+        }
+        submit.disabled = false;
+      })
+      .catch(function (e) { show(e.message || 'The form could not be loaded. Please try again later.'); });
+  }
+
+  // Show a "details" box only when its question is answered yes.
+  Array.prototype.forEach.call(document.querySelectorAll('.q'), function (q) {
+    var details = q.querySelector('label.f');
+    var box = details.querySelector('textarea');
+    Array.prototype.forEach.call(q.querySelectorAll('input[type=radio]'), function (radio) {
+      radio.addEventListener('change', function () {
+        var yes = radio.checked && radio.value === 'yes';
+        if (radio.checked) { details.hidden = !yes; box.required = yes; }
+      });
+    });
+  });
+
+  answer.addEventListener('input', function () { answer.value = answer.value.replace(/\D/g, ''); });
+
+  function collect() {
+    var body = { applicant: {}, emergency: {}, health: {}, consents: {} };
+    Array.prototype.forEach.call(form.elements, function (el) {
+      if (!el.name) return;
+      var parts = el.name.split('.');
+      var value;
+      if (el.type === 'checkbox') value = el.checked;
+      else if (el.type === 'radio') { if (!el.checked) return; value = el.value; }
+      else value = el.value;
+      if (parts.length === 2) body[parts[0]][parts[1]] = value; else body[parts[0]] = value;
+    });
+    body.website = document.getElementById('mf-website').value;
+    body.captchaToken = captchaToken;
+    body.captchaAnswer = answer.value;
+    return body;
+  }
+
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    show('');
+    if (!form.reportValidity()) return;
+    var body = collect();
+    submit.disabled = true;
+    submit.textContent = 'Sending…';
+    fetch(API_BASE + '/api/membership/apply', {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (data) {
+          if (!res.ok) throw new Error(data.error || ('The form could not be sent (' + res.status + ').'));
+        });
+      })
+      .then(function () {
+        document.getElementById('mf-sent-to').textContent = body.applicant.email;
+        form.hidden = true;
+        document.getElementById('mf-done').hidden = false;
+        window.scrollTo(0, 0);
+      })
+      .catch(function (e) {
+        show(e.message ? e.message.charAt(0).toUpperCase() + e.message.slice(1) : 'The form could not be sent.');
+        loadCaptcha(); // every challenge is single-use
+      })
+      .then(function () { submit.textContent = 'Send my membership form'; });
+  });
+
+  loadCaptcha();
+})();
+</script>
+</body>
+</html>
