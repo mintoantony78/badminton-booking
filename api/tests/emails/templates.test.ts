@@ -85,13 +85,14 @@ describe('render', () => {
       'SLOT_ALLOCATED', 'SLOT_ALLOCATED_WAITLISTED', 'WAITLIST_PROMOTED', 'COURT_CHANGED',
       'WITHDRAWAL_CONFIRMED', 'REMOVED_BY_ADMIN', 'COURTS_RELEASED',
       'SLOT_UNDER_STRENGTH', 'SLOT_CANCELLED', 'SLOT_UPDATED',
-      'MEMBERSHIP_VERIFY', 'MEMBERSHIP_ALREADY_REGISTERED',
+      'MEMBERSHIP_VERIFY', 'MEMBERSHIP_ALREADY_REGISTERED', 'MEMBERSHIP_THANKS', 'MEMBERSHIP_ADMIN_NOTICE',
     ] as const;
     for (const id of ids) {
       const out = render(id, {
         url: 'https://x', venueName: 'V', startsAt: '2026-09-08T18:00:00.000Z',
         court: 1, courtMates: [], status: 'CONFIRMED', position: 1,
         released: 1, remaining: 1, name: 'A', confirmed: 3, minPerCourt: 4, reason: 'test',
+        subject: 'S', text: 'T', email: 'a@example.com',
       });
       expect(out.subject.length).toBeGreaterThan(0);
       expect(out.text.length).toBeGreaterThan(0);

@@ -165,12 +165,13 @@ CREATE TABLE IF NOT EXISTS app_settings (
   PRIMARY KEY (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
--- A membership form, as submitted from /membership (or a copy of the form on
--- the club's public website). It stays UNVERIFIED until the applicant clicks
--- the link emailed to them; only then is a PENDING player created for an admin
--- to approve. `details` holds the whole form, including the health questions,
--- so it is only ever shown to admins. An UNVERIFIED row whose link has expired
--- is deleted by the cutoff tick, and a player's form goes when they do.
+-- A membership form waiting for its email address to be confirmed, as
+-- submitted from /membership or the club website's copy of the form.
+-- `details` holds the whole form as JSON. When the applicant clicks the
+-- emailed link, a DEACTIVATED player and their member_details row are
+-- created and this row is deleted. An UNVERIFIED row whose link has expired
+-- is deleted by the cutoff tick. (The VERIFIED status and player_id column
+-- are left from the first version, which kept the row after confirming.)
 CREATE TABLE IF NOT EXISTS membership_applications (
   id                VARCHAR(64)  NOT NULL,
   email             VARCHAR(320) NOT NULL,
@@ -198,4 +199,39 @@ CREATE TABLE IF NOT EXISTS used_captchas (
   expires_at  DATETIME(3)  NOT NULL,
   PRIMARY KEY (nonce),
   KEY ix_used_captchas_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- A member's membership form, one column per field, from the moment they
+-- confirm their email address. Kept apart from `players` because it holds
+-- health details (special category data) that only admins may see; it goes
+-- when the player does. Yes/no answers are 1/0.
+CREATE TABLE IF NOT EXISTS member_details (
+  player_id                      VARCHAR(64)   NOT NULL,
+  first_name                     VARCHAR(100)  NOT NULL,
+  last_name                      VARCHAR(100)  NOT NULL,
+  mobile                         VARCHAR(20)   NOT NULL,
+  home_phone                     VARCHAR(20)   NULL,
+  date_of_birth                  DATE          NOT NULL,
+  address                        VARCHAR(500)  NOT NULL,
+  postcode                       VARCHAR(10)   NOT NULL,
+  emergency_first_name           VARCHAR(100)  NOT NULL,
+  emergency_last_name            VARCHAR(100)  NOT NULL,
+  emergency_mobile               VARCHAR(20)   NOT NULL,
+  emergency_home_phone           VARCHAR(20)   NULL,
+  emergency_email                VARCHAR(254)  NULL,
+  activity_restrictions          TINYINT(1)    NOT NULL,
+  activity_restrictions_details  TEXT          NULL,
+  medical_conditions             TINYINT(1)    NOT NULL,
+  medical_conditions_details     TEXT          NULL,
+  medication                     TEXT          NULL,
+  allergies                      TINYINT(1)    NOT NULL,
+  allergies_details              TEXT          NULL,
+  consent_rules                  TINYINT(1)    NOT NULL,
+  consent_privacy                TINYINT(1)    NOT NULL,
+  consent_truthful               TINYINT(1)    NOT NULL,
+  signature                      VARCHAR(200)  NOT NULL,
+  submitted_at                   DATETIME(3)   NOT NULL,
+  verified_at                    DATETIME(3)   NOT NULL,
+  PRIMARY KEY (player_id),
+  CONSTRAINT fk_member_details_player FOREIGN KEY (player_id) REFERENCES players (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

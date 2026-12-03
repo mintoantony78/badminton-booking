@@ -13,7 +13,7 @@ const HOUR_MS = 3_600_000;
 const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
 const normalise = (email: string): string => email.trim().toLowerCase();
 
-function bootstrapAdmins(): string[] {
+export function bootstrapAdmins(): string[] {
   return (process.env.ADMIN_EMAILS ?? '')
     .split(',')
     .map((e) => normalise(e))

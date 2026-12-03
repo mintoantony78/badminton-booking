@@ -1,0 +1,21 @@
+# The email sent when someone confirms their membership form.
+#
+# Edit the wording freely. Lines starting with # are notes and are not sent.
+# The first line that is not a note must be "Subject: ..."; everything after
+# the blank line below it is the email body.
+#
+# These are replaced with the applicant's details:
+#   {firstName}  {lastName}  {fullName}  {email}
+#
+# Changes apply to the next email sent; there is no need to restart the app.
+Subject: Thank you for registering with Manchester Titans Sporting Club
+
+Dear {firstName},
+
+Thank you for registering with Manchester Titans Sporting Club. We have received your membership form and the club admin team will review it.
+
+We will get back to you by email soon.
+
+Kind regards,
+Manchester Titans Sporting Club
+titansmanchester@gmail.com

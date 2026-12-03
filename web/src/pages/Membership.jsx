@@ -230,9 +230,9 @@ function VerifyEmail() {
   if (state.kind === 'verified') {
     return (
       <section className="card">
-        <h2>Email confirmed — thank you</h2>
-        <p>Your membership form is now with the club admin team. We will confirm your membership by email.</p>
-        <p className="muted">Once you are approved you can <Link to="/sign-in">sign in</Link> with this email address to book courts.</p>
+        <h2>Thank you for registering with us</h2>
+        <p>Your email address is confirmed and your membership form is now with the club admin team.</p>
+        <p>We will get back to you by email.</p>
       </section>
     );
   }
@@ -240,7 +240,8 @@ function VerifyEmail() {
     return (
       <section className="card">
         <h2>You are already registered</h2>
-        <p>This email address already belongs to a member. <Link to="/sign-in">Sign in</Link> instead.</p>
+        <p>This email address is already registered with the club, so nothing new was created.</p>
+        <p className="muted">{`Questions? Email us at ${CLUB_EMAIL}.`}</p>
       </section>
     );
   }
