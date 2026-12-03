@@ -56,13 +56,16 @@ function adapt(handler: Handler) {
 }
 
 /**
- * Origins of other sites (the club's public website) allowed to use the
- * membership form: to call /api/membership/* from their own copy of the form,
- * and to show this app's /membership page in an iframe. Comma-separated full
- * origins, e.g. `https://www.example-club.org`. Empty means neither.
+ * A comma-separated list of full origins (`https://www.example-club.org`)
+ * from an environment variable; anything else in it is ignored.
+ *
+ * MEMBERSHIP_ALLOWED_ORIGINS: sites whose own copy of the membership form may
+ * post to /api/membership/*. MEMBERSHIP_FRAME_ORIGINS: sites that may show
+ * this app's /membership page in an iframe. Separate on purpose, so a site
+ * that posts directly is not also allowed to frame. Both default to none.
  */
-function membershipOrigins(): string[] {
-  return (process.env.MEMBERSHIP_ALLOWED_ORIGINS ?? '')
+function originList(name: string): string[] {
+  return (process.env[name] ?? '')
     .split(',')
     .map((o) => o.trim().replace(/\/$/, ''))
     .filter((o) => /^https?:\/\/[^/\s]+$/.test(o));
@@ -76,18 +79,21 @@ export function createApp(): express.Express {
   app.disable('x-powered-by');
   app.set('trust proxy', process.env.TRUST_PROXY === '1');
 
-  const allowedOrigins = membershipOrigins();
+  const allowedOrigins = originList('MEMBERSHIP_ALLOWED_ORIGINS');
+  const frameOrigins = originList('MEMBERSHIP_FRAME_ORIGINS');
+  const ownOrigin = (() => {
+    try { return new URL(process.env.PUBLIC_BASE_URL ?? '').origin; } catch { return null; }
+  })();
 
   // The same headers the original Static Web Apps config set globally.
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    // Every page refuses to be framed, except the membership form, which the
-    // listed origins (and only they) may embed. Its app bundle is the same
-    // one the rest of the site uses, but the session cookie is SameSite, so a
-    // framed page is never signed in.
-    if (req.path.startsWith('/membership') && allowedOrigins.length > 0) {
-      res.setHeader('Content-Security-Policy', `frame-ancestors 'self' ${allowedOrigins.join(' ')}`);
+    // Every page refuses to be framed, except the membership form when
+    // MEMBERSHIP_FRAME_ORIGINS lists who may embed it. The session cookie is
+    // SameSite, so a framed page is never signed in.
+    if (req.path.startsWith('/membership') && frameOrigins.length > 0) {
+      res.setHeader('Content-Security-Policy', `frame-ancestors 'self' ${frameOrigins.join(' ')}`);
     } else {
       res.setHeader('X-Frame-Options', 'DENY');
     }
@@ -107,6 +113,28 @@ export function createApp(): express.Express {
     }
     res.setHeader('Vary', 'Origin');
     if (req.method === 'OPTIONS') { res.status(204).end(); return; }
+
+    if (req.method === 'POST') {
+      // CORS only stops a browser *reading* the answer: a plain HTML form or a
+      // text/plain fetch from any site is sent without asking first. So the
+      // origin is checked here too. Browsers always send one on a POST; a
+      // request with none is not from a web page, and the captcha and rate
+      // limits deal with it.
+      if (origin) {
+        let host: string | null = null;
+        try { host = new URL(origin).host; } catch { /* not a URL: refused below */ }
+        const own = origin === ownOrigin || (host !== null && host === req.get('host'));
+        if (!own && !allowedOrigins.includes(origin)) {
+          res.status(403).json({ error: 'this site is not allowed to send membership forms' });
+          return;
+        }
+      }
+      // Only JSON. Anything else is what a cross-site form post would send.
+      if (!req.is('application/json')) {
+        res.status(415).json({ error: 'send the form as JSON' });
+        return;
+      }
+    }
     next();
   });
 

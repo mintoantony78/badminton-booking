@@ -49,6 +49,8 @@ beforeAll(async () => {
   process.env.LOCAL_DEV = '1';
   process.env.PUBLIC_BASE_URL = 'http://localhost'; // only the path of a link is followed below
   process.env.ADMIN_EMAILS = 'boss@example.com';
+  process.env.MEMBERSHIP_ALLOWED_ORIGINS = 'https://club.test';
+  delete process.env.MEMBERSHIP_FRAME_ORIGINS;
 
   await migrate();
   await run('SET FOREIGN_KEY_CHECKS = 0');
@@ -527,3 +529,33 @@ describe('the web app', () => {
   });
 });
 
+describe('membership form from another site', () => {
+  async function post(path: string, init: { origin?: string; type?: string; body: string }): Promise<Response> {
+    const headers: Record<string, string> = {};
+    if (init.origin) headers.origin = init.origin;
+    if (init.type) headers['content-type'] = init.type;
+    return fetch(`${base}/api${path}`, { method: 'POST', headers, body: init.body });
+  }
+
+  it('takes JSON posts from a listed site and refuses any other site', async () => {
+    const listed = await post('/membership/apply', { origin: 'https://club.test', type: 'application/json', body: '{}' });
+    expect(listed.status).toBe(400); // got through to the form checks
+    expect(listed.headers.get('access-control-allow-origin')).toBe('https://club.test');
+    expect(listed.headers.get('access-control-allow-credentials')).toBeNull();
+
+    const other = await post('/membership/apply', { origin: 'https://evil.test', type: 'application/json', body: '{}' });
+    expect(other.status).toBe(403);
+    expect(other.headers.get('access-control-allow-origin')).toBeNull();
+  });
+
+  it('refuses a plain cross-site form post, which skips the CORS preflight', async () => {
+    const res = await post('/membership/apply', { origin: 'https://club.test', type: 'text/plain', body: '{}' });
+    expect(res.status).toBe(415);
+  });
+
+  it('does not let any site frame the form unless MEMBERSHIP_FRAME_ORIGINS says so', async () => {
+    const res = await fetch(`${base}/membership`);
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('content-security-policy')).toBeNull();
+  });
+});
